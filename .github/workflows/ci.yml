@@ -1,0 +1,178 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Check lockfile registry
+        run: npm run check:lockfile
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check protocol sync
+        run: node scripts/check-protocol-sync.mjs
+
+      - name: Check test env isolation
+        run: node scripts/check-test-env.mjs
+
+      - name: Check test imports, interfaces and entry points
+        run: npm run check:test-integrity
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+
+      - name: Design tokens and unit tests
+        run: npm test
+
+      - name: Prepare offline smoke and Chromium dependencies
+        run: |
+          packages=(xvfb xauth libgtk-3-0t64 libnss3 libasound2t64 libgbm1)
+          python3 -c "import ensurepip, venv" 2>/dev/null || packages+=(python3-venv)
+          if (( ${#packages[@]} )); then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends "${packages[@]}"
+          fi
+          if ! command -v google-chrome && ! command -v chromium; then
+            npx playwright-core install --with-deps --only-shell chromium
+          fi
+
+      - name: Protocol smoke tests
+        run: xvfb-run -a -s "-screen 0 3200x2000x24" npm run test:smoke
+
+      - name: TypeScript, Python and IDE browser regressions
+        run: |
+          node tests/language-typescript-test.mjs
+          xvfb-run -a npm run test:ide-browser
+          xvfb-run -a node tests/python-ide-browser-test.mjs
+
+  distribution:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm run check:lockfile
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      - run: npm run build
+      - name: Install the packed CLI outside the source tree
+        run: |
+          package=$(npm pack --silent --pack-destination "$RUNNER_TEMP")
+          npm install --prefix "$RUNNER_TEMP/lite-ide-installed" --omit=dev "$RUNNER_TEMP/$package"
+          node tests/ide-npm-test.mjs "$RUNNER_TEMP/lite-ide-installed"
+      - name: Verify the production image with loopback networking only
+        run: |
+          docker compose config --quiet
+          docker build -t lite-ide:ci .
+          docker run --rm --network none \
+            -v "$PWD/tests/lib:/app/tests/lib:ro" \
+            -v "$PWD/tests/ide-npm-test.mjs:/app/tests/ide-npm-test.mjs:ro" \
+            lite-ide:ci node tests/ide-npm-test.mjs --container
+
+  node-workbench:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm run check:lockfile
+      - run: npm ci
+      - run: npm run build
+      - run: node --test tests/test-env-test.mjs
+      - run: npm run test:unit -- tests/unit/workspace-path.test.ts tests/unit/python-runner.test.ts tests/unit/python-lsp.test.ts
+      - run: node tests/language-typescript-test.mjs
+      # Always run both Windows-specific checks individually. A smoke skip is not a pass.
+      - run: node tests/terminal-smoke-test.mjs
+      - run: node tests/restart-handoff-test.mjs
+
+  desktop-rendering:
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm run check:lockfile
+      - run: npm ci
+      - run: npm run build
+      - name: IDE workbench and code navigation browser regressions
+        run: |
+          npx playwright-core install chromium
+          node tests/ide-three-column-layout-test.mjs
+          node tests/code-navigation-browser-test.mjs
+      - name: Workspace and editor browser regressions
+        if: runner.os == 'macOS'
+        run: |
+          node tests/project-workspaces-test.mjs --browser
+          node tests/code-workspace-browser-test.mjs
+          node tests/file-open-ux-test.mjs
+          node tests/file-editor-ui-test.mjs
+          node tests/rendered-file-edit-test.mjs
+          node tests/download-test.mjs
+      - name: SCM operations and worktrees (local Git only)
+        run: |
+          npx vitest run tests/unit/scm-operations.test.ts tests/unit/scm-review.test.ts
+          node tests/scm-test.mjs
+          node tests/scm-operations-browser-test.mjs
+      - run: npx electron-builder install-app-deps
+      - name: Actual Electron typography and DPI regression
+        run: node tests/windows-rendering-test.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop-rendering-${{ matrix.os }}
+          path: tests/scratch/rendering/
+          if-no-files-found: error
+
+  typography-parity:
+    needs: desktop-rendering
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-rendering-*
+          merge-multiple: true
+          path: tests/scratch/rendering/
+      - run: node tests/compare-rendering-metrics.mjs

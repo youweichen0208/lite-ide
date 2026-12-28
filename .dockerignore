@@ -1,0 +1,23 @@
+# Build outputs and dependencies
+node_modules/
+dist/
+web/dist/
+release/
+coverage/
+*.tsbuildinfo
+
+# Local state and secrets
+.git/
+.env
+.env.*
+.lite-ide/
+.lite-ide-desktop/
+.pi/
+.pi-web/
+.pi-web-desktop/
+.scratch/
+tests/
+docs/
+.claude/
+.playwright-mcp/
+.DS_Store

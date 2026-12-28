@@ -1,0 +1,1381 @@
+/* 1:1 OpenIDEA Wiki (ProseMirror) rich Markdown editor tokens & scoped styles */
+:root {
+	--ow-paper: #ffffff;
+	--ow-text: #1f2329;
+	--ow-muted: #646a73;
+	--ow-quiet: #9499a2;
+	--ow-hint: #bbbfc4;
+	--ow-accent: #1456f0;
+	--ow-soft: #edf3ff;
+	--ow-line: #dee0e3;
+	--ow-code: #f5f6f7;
+	--ow-hover: #eff0f1;
+	--ow-highlight: #fff89b;
+	--ow-selected: #bcd8ff;
+	--ow-shadow: 0 4px 16px #1f23291a, 0 1px 3px #1f23290a;
+	--ow-keyword: #c41bc9;
+	--ow-literal: #cc8700;
+	--ow-string: #18865b;
+	--ow-function: #275ac4;
+	--ow-comment: #9da0a6;
+	--ow-mono: "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+	--ow-aside: clamp(176px, 24%, 256px);
+	--ow-mark-underline: #ffe661;
+	--ow-mark-bar: #f4d64b;
+	--ow-cmd-blue: #3672ff;
+	--ow-cmd-violet: #6266ff;
+	--ow-cmd-green: #31bc44;
+	--ow-cmd-orange: #ff8419;
+	--ow-cmd-yellow: #ffbf00;
+	--ow-cmd-cyan: #20b8ed;
+	--ow-backdrop: #10182033;
+	--ow-shade: #0c122633;
+	--ow-hl-yellow: #fff3a3;
+	--ow-hl-green: #ccebc5;
+	--ow-hl-blue: #c8e4ff;
+	--ow-hl-pink: #ffd5e5;
+	--ow-hl-purple: #e5d5ff;
+	--ow-swatch-border: #1f23291a;
+	--ow-table-shadow: #1f23291f;
+	--ow-danger: #d43838;
+}
+:root[data-appearance="dark"] {
+	--ow-paper: #1d1e20;
+	--ow-text: #e8e9eb;
+	--ow-muted: #adb2bc;
+	--ow-quiet: #9c9fa7;
+	--ow-hint: #858b96;
+	--ow-accent: #82aaff;
+	--ow-soft: #253858;
+	--ow-line: #3d4045;
+	--ow-code: #27292d;
+	--ow-hover: #34363b;
+	--ow-highlight: #756423;
+	--ow-selected: #405d96;
+	--ow-shadow: 0 6px 24px #00000040;
+	--ow-keyword: #f08cf3;
+	--ow-literal: #fab865;
+	--ow-string: #78dcb3;
+	--ow-function: #86b1ff;
+	--ow-comment: #989ca5;
+	--ow-hl-yellow: #6f5f22;
+	--ow-hl-green: #264d36;
+	--ow-hl-blue: #234268;
+	--ow-hl-pink: #5f2f43;
+	--ow-hl-purple: #463266;
+}
+.openwiki-host {
+	position: relative;
+	display: flex;
+	flex: 1 1 0px;
+	width: 100%;
+	height: 100%;
+	min-width: 0;
+	min-height: 0;
+	overflow: hidden;
+	font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+	font-size: 16px;
+	background: var(--ow-paper);
+	color: var(--ow-text);
+	-webkit-font-smoothing: antialiased;
+}
+.openwiki-portal {
+	font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+	font-size: 16px;
+	color: var(--ow-text);
+	-webkit-font-smoothing: antialiased;
+}
+:is(.openwiki-host, .openwiki-portal) * {
+	box-sizing: border-box;
+}
+:is(.openwiki-host, .openwiki-portal) [hidden] {
+	display: none !important;
+}
+
+:is(.openwiki-host, .openwiki-portal) button,
+:is(.openwiki-host, .openwiki-portal) input,
+:is(.openwiki-host, .openwiki-portal) select {
+	font: inherit;
+	color: inherit;
+}
+:is(.openwiki-host, .openwiki-portal) button {
+	background: transparent;
+	cursor: pointer;
+	border: none;
+	padding: 0;
+	text-align: left;
+}
+:is(.openwiki-host, .openwiki-portal) button:focus-visible,
+:is(.openwiki-host, .openwiki-portal) select:focus-visible {
+	outline: 2px solid var(--ow-accent);
+	outline-offset: -2px;
+}
+:is(.openwiki-host, .openwiki-portal) button:disabled {
+	cursor: default;
+}
+:is(.openwiki-host, .openwiki-portal) svg {
+	display: block;
+	flex-shrink: 0;
+}
+:is(.openwiki-host, .openwiki-portal) ::selection {
+	background: var(--ow-selected);
+}
+:is(.openwiki-host, .openwiki-portal) .icon-button {
+	width: 31px;
+	height: 31px;
+	display: inline-grid;
+	place-items: center;
+	color: var(--ow-muted);
+	border-radius: var(--r-sm);
+	flex: none;
+}
+:is(.openwiki-host, .openwiki-portal) .icon-button:hover,
+:is(.openwiki-host, .openwiki-portal) .outline-row:hover,
+:is(.openwiki-host, .openwiki-portal) .document-name:hover {
+	background: var(--ow-hover);
+	color: var(--ow-text);
+}
+:is(.openwiki-host, .openwiki-portal) .icon-button[aria-pressed='true'] {
+	background: var(--ow-soft);
+	color: var(--ow-accent);
+}
+:is(.openwiki-host, .openwiki-portal) .icon-button[data-mark='highlight'] {
+	text-decoration: underline var(--ow-mark-underline) 3px;
+	position: relative;
+}
+:is(.openwiki-host, .openwiki-portal) .icon-button[data-mark='highlight']::after {
+	content: '';
+	position: absolute;
+	bottom: 3px;
+	height: 3px;
+	width: 17px;
+	background: var(--ow-mark-bar);
+	border-radius: var(--r-diff-word);
+}
+:is(.openwiki-host, .openwiki-portal) .openwiki-main {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	min-height: 0;
+}
+:is(.openwiki-host, .openwiki-portal) .openwiki-scroll {
+	flex: 1;
+	min-height: 0;
+	overflow: auto;
+	overscroll-behavior: contain;
+	scroll-padding: 25px 0 72px;
+}
+:is(.openwiki-host, .openwiki-portal) .outline {
+	display: none;
+	flex-direction: column;
+	align-items: start;
+	flex: 0 0 var(--ow-aside);
+	padding: 22px 8px 28px 16px;
+	background: var(--ow-paper);
+	user-select: none;
+	min-width: 0;
+}
+.openwiki-host.has-outline .outline {
+	display: flex;
+}
+:is(.openwiki-host, .openwiki-portal) .show-outline,
+:is(.openwiki-host, .openwiki-portal) .shade {
+	display: none;
+}
+.openwiki-host.is-narrow:not(.has-outline) .show-outline {
+	display: inline-grid;
+	position: absolute;
+	top: 14px;
+	left: 10px;
+	z-index: 4;
+	background: var(--ow-paper);
+}
+:is(.openwiki-host, .openwiki-portal) .outline-close {
+	display: none;
+	width: 26px;
+	height: 26px;
+}
+.openwiki-host.is-narrow .outline-close {
+	display: inline-grid;
+}
+:is(.openwiki-host, .openwiki-portal) .outline-close svg,
+:is(.openwiki-host, .openwiki-portal) .show-outline svg {
+	width: 20px;
+	height: 20px;
+	stroke-width: 1.8;
+}
+:is(.openwiki-host, .openwiki-portal) .outline-title-row {
+	display: flex;
+	width: 100%;
+	align-items: center;
+	gap: 4px;
+	margin-bottom: 2px;
+}
+:is(.openwiki-host, .openwiki-portal) .document-name,
+:is(.openwiki-host, .openwiki-portal) .outline-row {
+	width: 100%;
+	display: block;
+	color: var(--ow-muted);
+	padding: 0 8px;
+	border-radius: var(--r-scrollbar);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	line-height: 33px;
+	flex: none;
+	font-size: 15.8px;
+}
+:is(.openwiki-host, .openwiki-portal) .document-name {
+	flex: 1 1 auto;
+	width: auto;
+	min-width: 0;
+	font-size: 16px;
+	font-weight: 600;
+	line-height: 36px;
+	margin: 0;
+}
+:is(.openwiki-host, .openwiki-portal) .asset-status {
+	padding: 6px 8px;
+	color: var(--ow-muted);
+	font-size: 13px;
+	cursor: pointer;
+}
+:is(.openwiki-host, .openwiki-portal) .asset-status:hover {
+	color: var(--ow-accent);
+}
+:is(.openwiki-host, .openwiki-portal) .outline nav {
+	width: 100%;
+	min-height: 0;
+	overflow: auto;
+	position: relative;
+	scrollbar-width: thin;
+	overscroll-behavior: contain;
+}
+:is(.openwiki-host, .openwiki-portal) .outline-row[aria-current] {
+	color: var(--ow-accent);
+}
+:is(.openwiki-host, .openwiki-portal) .outline-empty {
+	font-size: 14px;
+	color: var(--ow-quiet);
+	line-height: 1.65;
+	padding: 6px 8px;
+}
+:is(.openwiki-host, .openwiki-portal) .openwiki-editor {
+	padding: 20px min(3vw, 40px) 0 min(4.4vw, 58px);
+	margin: 0 auto;
+	max-width: 1000px;
+	min-height: 100%;
+}
+.openwiki-host:not(.has-outline):not(.is-narrow) .openwiki-editor {
+	padding-left: min(4.4vw, 58px);
+}
+:is(.openwiki-host, .openwiki-portal) .openwiki-editor > .ProseMirror {
+	outline: none;
+	min-height: calc(100vh - 25px);
+	font-size: 16px;
+	letter-spacing: normal;
+	line-height: 26px;
+	padding: 0 0 max(100px, 45vh);
+	caret-color: var(--ow-accent);
+	overflow-wrap: anywhere;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror:where([contenteditable='true']) > p:first-child:last-child:has(> br:only-child)::before {
+	content: '输入 / 插入内容';
+	color: var(--ow-hint);
+	float: left;
+	pointer-events: none;
+	height: 0;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror :is(p, h1, h2, h3, h4, h5, h6, blockquote, ul, ol, pre, hr) {
+	margin: 0;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror :is(h1, h2, h3, h4, h5, h6) {
+	font-weight: 600;
+	letter-spacing: 0;
+	line-height: 1.5;
+	scroll-margin-top: 24px;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror h1 {
+	font-size: 26px;
+	margin-top: 28px;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror h2 {
+	font-size: 22px;
+	line-height: 32px;
+	margin-top: 24px;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror h3 {
+	font-size: 20px;
+	margin-top: 20px;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror :is(h4, h5, h6) {
+	font-size: 18px;
+	margin-top: 18px;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror h5 {
+	font-size: 16px;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror h6 {
+	font-size: 16px;
+	color: var(--ow-muted);
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror > :first-child,
+:is(.openwiki-host, .openwiki-portal) .ProseMirror li > :first-child,
+:is(.openwiki-host, .openwiki-portal) .ProseMirror blockquote > :first-child {
+	margin-top: 0;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror p {
+	margin-top: 6px;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror strong {
+	font-weight: 600;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror .number,
+:is(.openwiki-host, .openwiki-portal) .ProseMirror li::marker {
+	color: var(--ow-accent);
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror .number {
+	padding-right: 4px;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror mark {
+	background: var(--ow-highlight);
+	color: inherit;
+	padding: 2px 0;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror a,
+:is(.openwiki-host, .openwiki-portal) .image-ref {
+	color: var(--ow-accent);
+	text-decoration: none;
+	cursor: pointer;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror a:hover {
+	text-decoration: underline;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror :not(pre) > code,
+:is(.openwiki-host, .openwiki-portal) .raw-inline,
+:is(.openwiki-host, .openwiki-portal) .image-ref {
+	border-radius: var(--r-scrollbar);
+	padding: 2px 5px;
+	background: var(--ow-code);
+	font: 0.89em/1.4 var(--ow-mono);
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror img {
+	max-width: 100%;
+	height: auto;
+	vertical-align: middle;
+	border-radius: var(--r-sm);
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror hr {
+	border: 0;
+	border-top: 1px solid var(--ow-line);
+	margin: 16px 0;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror blockquote {
+	margin: 10px 0;
+	padding-left: 12px;
+	border-left: 3px solid var(--ow-line);
+	color: var(--ow-muted);
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror :is(ul, ol) {
+	padding-left: 26px;
+	margin-top: 6px;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror ol ol {
+	list-style-type: lower-alpha;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror li {
+	padding-left: 2px;
+	margin-top: 4px;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror li p {
+	margin-top: 0;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror li + li {
+	margin-top: 4px;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror li :is(ul, ol) {
+	margin-top: 5px;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror li[data-checked] {
+	list-style: none;
+}
+:is(.openwiki-host, .openwiki-portal) .check {
+	position: absolute;
+	left: -23px;
+	top: 6px;
+	height: 16px;
+	width: 16px;
+	border: 1.5px solid var(--ow-quiet);
+	border-radius: var(--r-scrollbar);
+}
+:is(.openwiki-host, .openwiki-portal) .check[aria-checked='true'] {
+	background: var(--ow-accent);
+	border-color: var(--ow-accent);
+}
+:is(.openwiki-host, .openwiki-portal) .check[aria-checked='true']::before {
+	content: '';
+	position: absolute;
+	left: 4px;
+	top: 1px;
+	width: 4px;
+	height: 8px;
+	transform: rotate(45deg);
+	border: solid var(--ow-paper);
+	border-width: 0 2px 2px 0;
+}
+:is(.openwiki-host, .openwiki-portal) li[data-checked='true'] > div > p:first-child {
+	text-decoration: line-through;
+	color: var(--ow-muted);
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror table {
+	margin: 12px 0;
+	--default-cell-min-width: 40px;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror :is(td, th) {
+	border: 1px solid var(--ow-line);
+	padding: 6px 10px;
+	text-align: left;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror th {
+	background: var(--ow-code);
+	font-weight: 600;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror :is(td, th) p {
+	margin: 0;
+}
+:is(.openwiki-host, .openwiki-portal) .code-block,
+:is(.openwiki-host, .openwiki-portal) .ProseMirror .raw {
+	background: var(--ow-code);
+	border: 1px solid var(--ow-line);
+	border-radius: var(--r-md);
+	margin: 12px 0;
+	overflow: hidden;
+}
+:is(.openwiki-host, .openwiki-portal) .code-title {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	height: 42px;
+	padding: 4px 14px 0 20px;
+	color: var(--ow-muted);
+	font-size: 14px;
+	user-select: none;
+}
+:is(.openwiki-host, .openwiki-portal) .code-tools {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	opacity: 0;
+	transition: opacity 0.12s;
+}
+:is(.openwiki-host, .openwiki-portal) .code-block:hover .code-tools,
+:is(.openwiki-host, .openwiki-portal) .code-block:focus-within .code-tools {
+	opacity: 1;
+}
+:is(.openwiki-host, .openwiki-portal) .code-tools:has(.code-language[aria-expanded='true']) {
+	opacity: 1;
+	transition: none;
+}
+:is(.openwiki-host, .openwiki-portal) .code-language {
+	display: flex;
+	align-items: center;
+	position: relative;
+	gap: 5px;
+	padding: 2px 6px;
+	font-size: 13px;
+	border-radius: var(--r-scrollbar);
+}
+:is(.openwiki-host, .openwiki-portal) .code-language span {
+	max-width: min(28vw, 155px);
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+:is(.openwiki-host, .openwiki-portal) .code-language:hover,
+:is(.openwiki-host, .openwiki-portal) .code-language[aria-expanded='true'] {
+	background: var(--ow-hover);
+	color: var(--ow-text);
+}
+:is(.openwiki-host, .openwiki-portal) .code-language[aria-expanded='true'] svg {
+	transform: rotate(180deg);
+}
+:is(.openwiki-host, .openwiki-portal) .code-language-popup {
+	position: fixed;
+	z-index: 110;
+	display: flex;
+	flex-direction: column;
+	width: min(248px, calc(100vw - 16px));
+	max-height: min(356px, calc(100vh - 16px), var(--language-room));
+	padding: 8px;
+	border: 1px solid var(--ow-line);
+	border-radius: var(--r-lg);
+	background: var(--ow-paper);
+	color: var(--ow-text);
+	box-shadow: var(--ow-shadow);
+	font-size: 14px;
+	line-height: 20px;
+}
+:is(.openwiki-host, .openwiki-portal) .code-language-search {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 8px;
+	padding: 0 10px;
+	height: 34px;
+	border-radius: var(--r-md);
+	background: var(--ow-code);
+	color: var(--ow-muted);
+}
+:is(.openwiki-host, .openwiki-portal) .code-language-search:focus-within {
+	box-shadow: inset 0 0 0 1px var(--ow-accent);
+	color: var(--ow-accent);
+}
+:is(.openwiki-host, .openwiki-portal) .code-language-search input {
+	min-width: 0;
+	flex: 1;
+	border: 0;
+	outline: none;
+	padding: 0;
+	background: transparent;
+	color: var(--ow-text);
+	appearance: none;
+}
+:is(.openwiki-host, .openwiki-portal) .code-language-search input::placeholder {
+	color: var(--ow-muted);
+}
+:is(.openwiki-host, .openwiki-portal) .code-language-list {
+	margin-top: 6px;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: thin;
+}
+:is(.openwiki-host, .openwiki-portal) .code-language-group {
+	padding: 5px 10px 3px;
+	font-size: 12px;
+	color: var(--ow-muted);
+}
+:is(.openwiki-host, .openwiki-portal) .code-language-group:not(:first-child) {
+	border-top: 1px solid var(--ow-line);
+	margin-top: 6px;
+	padding-top: 8px;
+}
+:is(.openwiki-host, .openwiki-portal) .code-language-option {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 6px 10px;
+	border-radius: var(--r-sm);
+	cursor: pointer;
+	overflow-wrap: anywhere;
+}
+:is(.openwiki-host, .openwiki-portal) .code-language-option svg {
+	flex: none;
+}
+:is(.openwiki-host, .openwiki-portal) .code-language-option[aria-selected='true'] {
+	color: var(--ow-accent);
+	font-weight: 600;
+}
+:is(.openwiki-host, .openwiki-portal) .code-language-option.active {
+	background: var(--ow-soft);
+}
+:is(.openwiki-host, .openwiki-portal) .code-language-option:hover {
+	background: var(--ow-hover);
+}
+:is(.openwiki-host, .openwiki-portal) .code-language-empty {
+	text-align: center;
+	padding: 18px 0;
+	color: var(--ow-muted);
+}
+:is(.openwiki-host, .openwiki-portal) .code-block pre,
+:is(.openwiki-host, .openwiki-portal) .ProseMirror .raw {
+	font: 14px/24px var(--ow-mono);
+	font-variant-ligatures: none;
+	tab-size: 4;
+	overflow: auto;
+	white-space: pre;
+	padding: 2px 20px 16px;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror .raw {
+	padding: 15px 22px;
+	white-space: pre-wrap;
+	color: var(--ow-muted);
+}
+:is(.openwiki-host, .openwiki-portal) .code-block pre {
+	display: flex;
+	align-items: flex-start;
+}
+:is(.openwiki-host, .openwiki-portal) .code-block pre code {
+	display: block;
+	font: inherit;
+	flex: 1;
+	min-width: max-content;
+	white-space: pre;
+	color: var(--ow-text);
+}
+:is(.openwiki-host, .openwiki-portal) .gutter {
+	color: var(--ow-muted);
+	text-align: right;
+	min-width: 1ch;
+	flex: none;
+	padding-right: 25px;
+	user-select: none;
+	-webkit-user-select: none;
+	pointer-events: none;
+}
+:is(.openwiki-host, .openwiki-portal) .hljs-keyword,
+:is(.openwiki-host, .openwiki-portal) .hljs-selector-tag,
+:is(.openwiki-host, .openwiki-portal) .hljs-meta {
+	color: var(--ow-keyword);
+}
+:is(.openwiki-host, .openwiki-portal) .hljs-number,
+:is(.openwiki-host, .openwiki-portal) .hljs-literal,
+:is(.openwiki-host, .openwiki-portal) .hljs-built_in,
+:is(.openwiki-host, .openwiki-portal) .hljs-symbol {
+	color: var(--ow-literal);
+}
+:is(.openwiki-host, .openwiki-portal) .hljs-string,
+:is(.openwiki-host, .openwiki-portal) .hljs-regexp,
+:is(.openwiki-host, .openwiki-portal) .hljs-attr {
+	color: var(--ow-string);
+}
+:is(.openwiki-host, .openwiki-portal) .hljs-title,
+:is(.openwiki-host, .openwiki-portal) .hljs-type,
+:is(.openwiki-host, .openwiki-portal) .hljs-tag {
+	color: var(--ow-function);
+}
+:is(.openwiki-host, .openwiki-portal) .hljs-comment {
+	color: var(--ow-comment);
+	font-style: italic;
+}
+:is(.openwiki-host, .openwiki-portal) .popup {
+	background: var(--ow-paper);
+	border: 1px solid var(--ow-line);
+	box-shadow: var(--ow-shadow);
+	border-radius: var(--r-md);
+	position: fixed;
+	z-index: 50;
+	color: var(--ow-text);
+}
+:is(.openwiki-host, .openwiki-portal) .format-bar {
+	display: flex;
+	align-items: center;
+	padding: 4px;
+	gap: 2px;
+	max-width: calc(100vw - 16px);
+	overflow: auto;
+}
+:is(.openwiki-host, .openwiki-portal) .format-bar .icon-button {
+	color: var(--ow-text);
+}
+:is(.openwiki-host, .openwiki-portal) .slash {
+	width: min(255px, calc(100vw - 16px));
+	padding: 9px;
+	overflow: auto;
+	overscroll-behavior: contain;
+	font-size: 15.8px;
+	scrollbar-width: thin;
+}
+:is(.openwiki-host, .openwiki-portal) .slash-hint {
+	position: fixed;
+	z-index: 48;
+	white-space: nowrap;
+	color: var(--ow-hint);
+	pointer-events: none;
+	font-size: 17px;
+}
+:is(.openwiki-host, .openwiki-portal) .category {
+	display: flex;
+	align-items: center;
+	color: var(--ow-muted);
+	height: 35px;
+	padding: 0 5px;
+	user-select: none;
+}
+:is(.openwiki-host, .openwiki-portal) .command {
+	width: 100%;
+	display: flex;
+	align-items: center;
+	gap: 21px;
+	height: 35px;
+	line-height: 1.3;
+	padding: 0 7px;
+	border-radius: var(--r-scrollbar);
+}
+:is(.openwiki-host, .openwiki-portal) .command[aria-selected='true'] {
+	background: var(--ow-hover);
+}
+:is(.openwiki-host, .openwiki-portal) .command svg {
+	color: var(--ow-cmd-blue);
+	stroke-width: 2;
+}
+:is(.openwiki-host, .openwiki-portal) .command:is(#slash-h1, #slash-h2, #slash-h3, #slash-h4) svg {
+	transform: scaleY(1.18);
+	stroke-width: 1.85;
+}
+:root[data-appearance="dark"] :is(.openwiki-host, .openwiki-portal) .command svg {
+	filter: brightness(1.4) saturate(0.75);
+}
+:is(.openwiki-host, .openwiki-portal) .command svg.violet,
+:is(.openwiki-host, .openwiki-portal) .command svg.purple {
+	color: var(--ow-cmd-violet);
+}
+:is(.openwiki-host, .openwiki-portal) .command svg.green {
+	color: var(--ow-cmd-green);
+}
+:is(.openwiki-host, .openwiki-portal) .command svg.orange {
+	color: var(--ow-cmd-orange);
+}
+:is(.openwiki-host, .openwiki-portal) .command svg.yellow {
+	color: var(--ow-cmd-yellow);
+}
+:is(.openwiki-host, .openwiki-portal) .command svg.cyan {
+	color: var(--ow-cmd-cyan);
+}
+:is(.openwiki-host, .openwiki-portal) .link-dialog {
+	width: min(370px, calc(100vw - 28px));
+	padding: 16px;
+}
+:is(.openwiki-host, .openwiki-portal) .link-dialog::backdrop {
+	background: var(--ow-backdrop);
+}
+:is(.openwiki-host, .openwiki-portal) .link-dialog :is(h3, footer) {
+	display: flex;
+	align-items: center;
+	margin: 0;
+	justify-content: space-between;
+	font-size: 16px;
+}
+:is(.openwiki-host, .openwiki-portal) .link-dialog input {
+	display: block;
+	width: 100%;
+	background: var(--ow-paper);
+	border: 1px solid var(--ow-line);
+	border-radius: var(--r-sm);
+	padding: 9px 11px;
+	margin-top: 12px;
+	font-size: 14px;
+}
+:is(.openwiki-host, .openwiki-portal) .link-dialog input:focus {
+	outline: 1px solid var(--ow-accent);
+}
+:is(.openwiki-host, .openwiki-portal) .link-dialog footer {
+	margin-top: 16px;
+}
+:is(.openwiki-host, .openwiki-portal) .primary {
+	margin-left: auto;
+	padding: 6px 17px;
+	background: var(--ow-accent);
+	color: var(--ow-paper);
+	font-size: 14px;
+	border-radius: var(--r-sm);
+}
+:is(.openwiki-host, .openwiki-portal) .openwiki-toast {
+	position: absolute;
+	z-index: 45;
+	bottom: 20px;
+	left: 50%;
+	transform: translateX(-50%);
+	width: max-content;
+	max-width: min(90%, 420px);
+	border-radius: var(--r-md);
+	padding: 8px 15px;
+	font-size: 14px;
+	color: var(--ow-paper);
+	background: var(--ow-text);
+	box-shadow: var(--ow-shadow);
+}
+:is(.openwiki-host, .openwiki-portal) .openwiki-notice {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 14px;
+	padding: 9px 18px 9px 60px;
+	background: var(--ow-soft);
+	color: var(--ow-text);
+	font-size: 14px;
+}
+:is(.openwiki-host, .openwiki-portal) .openwiki-notice button {
+	color: var(--ow-accent);
+	font-weight: 500;
+}
+:is(.openwiki-host.is-narrow, .openwiki-portal) .outline {
+	position: absolute;
+	inset: 0 auto 0 0;
+	z-index: 42;
+	width: min(260px, 85%);
+	box-shadow: var(--ow-shadow);
+}
+.openwiki-host.is-narrow.has-outline .shade {
+	display: block;
+	position: absolute;
+	inset: 0;
+	background: var(--ow-shade);
+	z-index: 41;
+}
+:is(.openwiki-host.is-narrow, .openwiki-portal) .openwiki-editor,
+.openwiki-host.is-narrow:not(.has-outline) .openwiki-editor {
+	padding: 20px 24px 0 51px;
+}
+:is(.openwiki-host.is-narrow, .openwiki-portal) .show-outline {
+	left: 7px;
+}
+:is(.openwiki-host.is-narrow, .openwiki-portal) .code-title {
+	padding-left: 19px;
+}
+:is(.openwiki-host.is-narrow, .openwiki-portal) .code-block pre {
+	padding: 0 19px 20px;
+	font-size: 14px;
+}
+:is(.openwiki-host.is-narrow, .openwiki-portal) .gutter {
+	padding-right: 16px;
+}
+:is(.openwiki-host.is-narrow, .openwiki-portal) .openwiki-editor > .ProseMirror {
+	font-size: 16px;
+	line-height: 26px;
+}
+@media (max-width: 540px) {
+:is(.openwiki-host, .openwiki-portal) .openwiki-notice[hidden] + .openwiki-scroll {
+	margin-top: 40px;
+}
+:is(.openwiki-host, .openwiki-portal) .openwiki-editor,
+.openwiki-host:not(.has-outline) .openwiki-editor {
+	padding: 8px 17px 0;
+}
+:is(.openwiki-host, .openwiki-portal) .show-outline {
+	top: 6px;
+	left: 10px;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror h1 {
+	font-size: 26px;
+}
+:is(.openwiki-host, .openwiki-portal) .code-title {
+	padding: 3px 7px 0 13px;
+	height: 37px;
+}
+:is(.openwiki-host, .openwiki-portal) .code-block pre {
+	padding: 0 13px 15px;
+	font-size: 13px;
+	line-height: 22px;
+}
+:is(.openwiki-host, .openwiki-portal) .code-tools {
+	opacity: 1;
+}
+:is(.openwiki-host, .openwiki-portal) .gutter {
+	padding-right: 13px;
+}
+:is(.openwiki-host, .openwiki-portal) .slash {
+	font-size: 15px;
+}
+:is(.openwiki-host, .openwiki-portal) .format-bar {
+	gap: 0;
+}
+}
+:is(.openwiki-host, .openwiki-portal) .wiki-link {
+	color: var(--ow-accent);
+	border-bottom: 1px dotted currentColor;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror mark[data-color='#fff3a3'] {
+	background: var(--ow-hl-yellow);
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror mark[data-color='#ccebc5'] {
+	background: var(--ow-hl-green);
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror mark[data-color='#c8e4ff'] {
+	background: var(--ow-hl-blue);
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror mark[data-color='#ffd5e5'] {
+	background: var(--ow-hl-pink);
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror mark[data-color='#e5d5ff'] {
+	background: var(--ow-hl-purple);
+}
+:is(.openwiki-host, .openwiki-portal) .format-bar .color-picker {
+	width: 16px;
+	margin-left: -5px;
+}
+:is(.openwiki-host, .openwiki-portal) .color-picker svg {
+	width: 14px;
+}
+:is(.openwiki-host, .openwiki-portal) .swatches {
+	display: grid;
+	grid-template-columns: repeat(5, 23px);
+	align-items: center;
+	gap: 8px;
+	padding: 9px;
+	z-index: 55;
+}
+:is(.openwiki-host, .openwiki-portal) .swatch {
+	border: 1px solid var(--ow-swatch-border);
+	border-radius: var(--r-sm);
+	width: 23px;
+	height: 23px;
+}
+:is(.openwiki-host, .openwiki-portal) .swatch:hover,
+:is(.openwiki-host, .openwiki-portal) .swatch:focus-visible {
+	outline: 2px solid var(--ow-accent);
+	outline-offset: 2px;
+}
+:is(.openwiki-host, .openwiki-portal) .find-bar {
+	position: absolute;
+	top: 12px;
+	right: 16px;
+	z-index: 44;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	max-width: calc(100% - 24px);
+	padding: 8px;
+	border: 1px solid var(--ow-line);
+	border-radius: var(--r-md);
+	background: var(--ow-paper);
+	color: var(--ow-text);
+	box-shadow: var(--ow-shadow);
+}
+:is(.openwiki-host, .openwiki-portal) .find-bar input {
+	width: 200px;
+	min-width: 0;
+	max-width: 40vw;
+	padding: 5px 8px;
+	border: 1px solid var(--ow-line);
+	border-radius: var(--r-scrollbar);
+	background: var(--ow-paper);
+	color: var(--ow-text);
+}
+:is(.openwiki-host, .openwiki-portal) .find-bar [role=status] {
+	min-width: 3em;
+	text-align: center;
+	color: var(--ow-muted);
+	font-size: 12px;
+}
+:is(.openwiki-host, .openwiki-portal) .find-bar button {
+	padding: 5px 8px;
+	border-radius: var(--r-scrollbar);
+	text-align: center;
+}
+:is(.openwiki-host, .openwiki-portal) .find-bar button:hover {
+	background: var(--ow-hover);
+}
+:is(.openwiki-host, .openwiki-portal) .find-match {
+	background: var(--ow-highlight);
+}
+:is(.openwiki-host, .openwiki-portal) .find-match.current {
+	outline: 2px solid var(--ow-accent);
+	outline-offset: 0;
+}
+:is(.openwiki-host, .openwiki-portal) .find-bar[hidden] {
+	display: none;
+}
+:is(.openwiki-host, .openwiki-portal) .find-bar {
+	flex-direction: column;
+	align-items: stretch;
+}
+:is(.openwiki-host, .openwiki-portal) .find-row,
+:is(.openwiki-host, .openwiki-portal) .find-replace {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+:is(.openwiki-host, .openwiki-portal) .find-replace[hidden] {
+	display: none;
+}
+:is(.openwiki-host, .openwiki-portal) .find-replace input {
+	flex: 1;
+}
+:is(.openwiki-host, .openwiki-portal) .find-bar button {
+	white-space: nowrap;
+}
+:is(.openwiki-host, .openwiki-portal) .code-block.is-collapsed pre {
+	display: none;
+}
+:is(.openwiki-host, .openwiki-portal) .code-block.is-wrapped pre {
+	overflow-x: hidden;
+}
+:is(.openwiki-host, .openwiki-portal) .code-block.is-wrapped pre code {
+	min-width: 0;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+:is(.openwiki-host, .openwiki-portal) .code-tools button[aria-pressed='true'] {
+	background: var(--ow-hover);
+	color: var(--ow-accent);
+}
+:is(.openwiki-host, .openwiki-portal) .table-tools {
+	position: fixed;
+	z-index: 52;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2px;
+	max-width: min(520px, calc(100vw - 8px));
+	padding: 4px;
+	border: 1px solid var(--ow-line);
+	border-radius: var(--r-md);
+	background: var(--ow-paper);
+	box-shadow: 0 4px 14px var(--ow-table-shadow);
+}
+:is(.openwiki-host, .openwiki-portal) .table-tools[hidden] {
+	display: none;
+}
+:is(.openwiki-host, .openwiki-portal) .table-tools button {
+	border: 0;
+	border-radius: var(--r-scrollbar);
+	padding: 4px 6px;
+	background: transparent;
+	color: var(--ow-text);
+	font: inherit;
+	font-size: 12px;
+	cursor: pointer;
+}
+:is(.openwiki-host, .openwiki-portal) .table-tools button:hover,
+:is(.openwiki-host, .openwiki-portal) .table-tools button:focus-visible {
+	background: var(--ow-hover);
+}
+:is(.openwiki-host, .openwiki-portal) .table-tools button:disabled {
+	color: var(--ow-hint);
+	cursor: default;
+}
+:is(.openwiki-host, .openwiki-portal) .wiki-image {
+	display: inline-block;
+	position: relative;
+	max-width: 100%;
+	vertical-align: middle;
+}
+:is(.openwiki-host, .openwiki-portal) .wiki-image img {
+	display: block;
+	max-width: 100%;
+	height: auto;
+}
+:is(.openwiki-host, .openwiki-portal) .wiki-image [hidden] {
+	display: none;
+}
+:is(.openwiki-host, .openwiki-portal) .wiki-image.ProseMirror-selectednode {
+	outline: 2px solid var(--ow-accent);
+}
+:is(.openwiki-host, .openwiki-portal) .image-save {
+	display: none;
+	position: absolute;
+	left: 0;
+	top: 100%;
+	z-index: 5;
+	margin-top: 6px;
+	padding: 4px 10px;
+	white-space: nowrap;
+	border: 1px solid var(--ow-line);
+	border-radius: var(--r-sm);
+	background: var(--ow-paper);
+	color: var(--ow-accent);
+	font: inherit;
+	font-size: 13px;
+	line-height: 20px;
+	cursor: pointer;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror[contenteditable=true] .wiki-image.ProseMirror-selectednode .image-save:not([hidden]) {
+	display: block;
+}
+:is(.openwiki-host, .openwiki-portal) .image-resize {
+	display: none;
+	position: absolute;
+	right: -5px;
+	bottom: -5px;
+	width: 10px;
+	height: 10px;
+	border: 2px solid var(--ow-paper);
+	border-radius: 50%;
+	background: var(--ow-accent);
+	cursor: nwse-resize;
+	touch-action: none;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror[contenteditable=true] .wiki-image.ProseMirror-selectednode .image-resize:not([hidden]) {
+	display: block;
+}
+:is(.openwiki-host, .openwiki-portal) .table-tools button[aria-pressed=true] {
+	color: var(--ow-accent);
+	background: var(--ow-soft);
+}
+:is(.openwiki-host, .openwiki-portal) .wiki-columns {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 24px;
+	margin: 12px 0;
+}
+:is(.openwiki-host, .openwiki-portal) .wiki-column {
+	min-width: 0;
+	padding: 4px 0;
+}
+:is(.openwiki-host, .openwiki-portal) .wiki-column + .wiki-column {
+	border-left: 1px solid var(--ow-line);
+	padding-left: 18px;
+}
+:is(.openwiki-host, .openwiki-portal) .wiki-callout {
+	background: var(--ow-soft);
+	border: 1px solid color-mix(in srgb, var(--ow-accent) 22%, transparent);
+	border-radius: var(--r-md);
+	margin: 12px 0;
+	padding: 12px 16px 12px 44px;
+	position: relative;
+}
+:is(.openwiki-host, .openwiki-portal) .wiki-callout::before {
+	content: 'i';
+	position: absolute;
+	left: 16px;
+	top: 16px;
+	font: 600 13px/18px system-ui;
+	text-align: center;
+	border-radius: 50%;
+	background: var(--ow-accent);
+	color: var(--ow-paper);
+	width: 18px;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror :is(.wiki-column,.wiki-callout) > :first-child {
+	margin-top: 0;
+}
+:is(.openwiki-host, .openwiki-portal) .block-trigger {
+	display: flex;
+	gap: 4px;
+	align-items: center;
+	padding: 5px 7px;
+	font-size: 13px;
+	white-space: nowrap;
+}
+:is(.openwiki-host, .openwiki-portal) .block-menu {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	padding: 5px;
+	max-height: 48vh;
+	overflow: auto;
+}
+:is(.openwiki-host, .openwiki-portal) .block-menu button {
+	padding: 7px 10px;
+	font-size: 14px;
+	text-align: left;
+}
+:is(.openwiki-host, .openwiki-portal) .block-menu button:hover,
+:is(.openwiki-host, .openwiki-portal) .block-trigger:hover {
+	background: var(--ow-hover);
+}
+:is(.openwiki-host, .openwiki-portal) .block-menu button:disabled,
+:is(.openwiki-host, .openwiki-portal) .format-bar button:disabled {
+	opacity: .4;
+	cursor: default;
+}
+:is(.openwiki-host, .openwiki-portal) .format-bar {
+	flex-wrap: wrap;
+}
+@media (max-width: 540px) {
+:is(.openwiki-host, .openwiki-portal) .wiki-columns {
+	grid-template-columns: minmax(0, 1fr);
+	gap: 8px;
+}
+:is(.openwiki-host, .openwiki-portal) .wiki-column + .wiki-column {
+	padding: 8px 0 0;
+	border-left: none;
+	border-top: 1px solid var(--ow-line);
+}
+}
+:is(.openwiki-host, .openwiki-portal) .code-block {
+	position: relative;
+	overflow: visible;
+}
+:is(.openwiki-host, .openwiki-portal) .code-title {
+	cursor: pointer;
+}
+:is(.openwiki-host, .openwiki-portal) .code-caption {
+	margin-right: auto;
+}
+:is(.openwiki-host, .openwiki-portal) .code-handle {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	height: 28px;
+	width: 40px;
+	flex: none;
+	margin-right: 6px;
+	color: var(--ow-quiet);
+	border-radius: var(--r-sm);
+	border: 1px solid transparent;
+	background: var(--ow-code);
+	touch-action: none;
+}
+:is(.openwiki-host, .openwiki-portal) .code-handle svg:first-child {
+	color: var(--ow-string);
+	width: 16px;
+}
+:is(.openwiki-host, .openwiki-portal) .code-handle:hover,
+:is(.openwiki-host, .openwiki-portal) .code-handle[aria-expanded=true] {
+	border-color: var(--ow-line);
+	background: var(--ow-hover);
+}
+@media (min-width: 541px) {
+:is(.openwiki-host, .openwiki-portal) .ProseMirror > .code-block .code-handle {
+	position: absolute;
+	right: 100%;
+	top: 0;
+	margin-right: 5px;
+	opacity: 0;
+	cursor: grab;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror > .code-block .code-handle::after {
+	content: '';
+	position: absolute;
+	left: 100%;
+	width: 7px;
+	inset-block: 0;
+}
+:is(.openwiki-host, .openwiki-portal) .ProseMirror > .code-block:is(:hover, :focus-within, .code-managed, .code-moving) .code-handle,
+:is(.openwiki-host, .openwiki-portal) .ProseMirror > .code-block .code-handle:focus {
+	opacity: 1;
+}
+}
+@media (max-width: 540px) {
+:is(.openwiki-host, .openwiki-portal) .code-caption {
+	display: none;
+}
+:is(.openwiki-host, .openwiki-portal) .code-handle {
+	margin-right: auto;
+}
+:is(.openwiki-host, .openwiki-portal) .code-tools {
+	gap: 1px;
+}
+}
+:is(.openwiki-host, .openwiki-portal) .code-block:is(.code-managed, .code-moving) {
+	background: color-mix(in srgb, var(--ow-accent) 15%, var(--ow-code));
+	border-color: var(--ow-accent);
+	outline: none;
+}
+:is(.openwiki-host, .openwiki-portal) .code-block.code-managed .code-tools {
+	opacity: 0;
+	transition: none;
+	pointer-events: none;
+}
+:is(.openwiki-host, .openwiki-portal) .code-menu:focus {
+	outline: none;
+}
+:is(.openwiki-host, .openwiki-portal) .code-clipboard {
+	width: 100%;
+	background: var(--ow-code);
+	color: var(--ow-text);
+	border: 1px solid var(--ow-line);
+	border-radius: var(--r-sm);
+	padding: 10px;
+	height: 130px;
+	font: 13px/1.6 var(--ow-mono);
+	resize: vertical;
+}
+:is(.openwiki-host, .openwiki-portal) .code-drop-line {
+	position: fixed;
+	height: 2px;
+	z-index: 49;
+	background: var(--ow-accent);
+	pointer-events: none;
+}
+:is(.openwiki-host, .openwiki-portal) .code-menu {
+	width: min(250px, calc(100vw - 16px));
+	max-height: calc(100vh - 16px);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	padding: 6px 0;
+	font-size: 14px;
+}
+:is(.openwiki-host, .openwiki-portal) .code-kinds {
+	display: grid;
+	grid-template-columns: repeat(6, 1fr);
+	justify-items: center;
+	padding: 2px 6px 8px;
+	row-gap: 5px;
+	margin-bottom: 5px;
+	border-bottom: 1px solid var(--ow-line);
+}
+:is(.openwiki-host, .openwiki-portal) .code-kinds .icon-button {
+	color: var(--ow-text);
+}
+:is(.openwiki-host, .openwiki-portal) .code-kinds .icon-button[aria-checked=true] {
+	background: var(--ow-soft);
+	color: var(--ow-accent);
+}
+:is(.openwiki-host, .openwiki-portal) .code-menu hr {
+	border: 0;
+	border-top: 1px solid var(--ow-line);
+	margin: 5px 0;
+}
+:is(.openwiki-host, .openwiki-portal) .code-indent {
+	display: flex;
+	align-items: center;
+	min-height: 36px;
+	padding: 0 10px 0 17px;
+}
+:is(.openwiki-host, .openwiki-portal) .code-indent > svg {
+	margin-right: 16px;
+}
+:is(.openwiki-host, .openwiki-portal) .code-indent button:first-of-type {
+	margin-left: auto;
+}
+:is(.openwiki-host, .openwiki-portal) .code-menu-row {
+	display: flex;
+	align-items: center;
+	gap: 16px;
+	margin: 0 6px;
+	width: calc(100% - 12px);
+	padding: 8px 11px;
+	line-height: 20px;
+	border-radius: var(--r-sm);
+}
+:is(.openwiki-host, .openwiki-portal) .code-menu-row:hover:enabled {
+	background: var(--ow-hover);
+}
+:is(.openwiki-host, .openwiki-portal) .code-menu button:disabled {
+	opacity: .4;
+}
+:is(.openwiki-host, .openwiki-portal) .code-menu-row.danger:hover {
+	color: var(--ow-danger);
+}
+@media (max-height: 460px) {
+:is(.openwiki-host, .openwiki-portal) .code-menu {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+}
+:is(.openwiki-host, .openwiki-portal) .code-menu > :is(.code-kinds, .code-indent, hr, :last-child) {
+	grid-column: 1 / -1;
+}
+:is(.openwiki-host, .openwiki-portal) .code-menu-row {
+	padding: 6px;
+	gap: 7px;
+	justify-content: flex-start;
+}
+:is(.openwiki-host, .openwiki-portal) .code-menu-row:last-child {
+	padding-left: 12px;
+}
+:is(.openwiki-host, .openwiki-portal) .code-kinds {
+	row-gap: 2px;
+	padding-block: 0 5px;
+}
+:is(.openwiki-host, .openwiki-portal) .code-menu hr {
+	margin-block: 3px;
+}
+}
+
+.openwiki-portal > :is(.popup, .slash-menu, .format-bar, .color-popover, .block-menu, .table-tools, .code-menu, .code-lang-menu, .link-dialog, .code-copy-dialog, .code-drag-line),
+.openwiki-host .find-bar,
+.openwiki-host .openwiki-toast {
+	z-index: 150;
+}
+.openwiki-host .outline {
+	z-index: 42;
+}
+.openwiki-host .shade {
+	z-index: 41;
+}
+.openwiki-host .show-outline {
+	position: absolute;
+	z-index: 40;
+}
+.openwiki-host.is-narrow .outline,
+.openwiki-host.is-narrow .shade {
+	position: absolute;
+}
+.openwiki-host .openwiki-toast {
+	position: absolute;
+}
+.openwiki-host .openwiki-scroll {
+	overscroll-behavior: contain;
+}
+

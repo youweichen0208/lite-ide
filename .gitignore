@@ -1,0 +1,48 @@
+# Dependencies
+node_modules
+
+# Build artifacts
+dist/
+web/dist/
+release/
+coverage/
+.nyc_output/
+test-results/
+playwright-report/
+*.tsbuildinfo
+__pycache__/
+*.py[cod]
+*.tgz
+*.log
+npm-debug.log*
+
+# OS files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Workbench local state
+.lite-ide/
+.lite-ide-desktop/
+
+# Local configuration and editor data
+.vscode/
+.idea/
+.fleet/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.swp
+*~
+
+# Scratch/test temp files
+tests/scratch/
+.scratch/
+.cache/
+
+# Isolated development worktrees
+.claude/
+.playwright-mcp/

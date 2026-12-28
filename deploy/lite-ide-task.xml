@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  lite-ide Task Scheduler task — Windows auto-start at logon.
+
+  Install the per-user task in PowerShell:
+    npm i -g @youweichen/lite-ide
+    $env:LITE_IDE_DATA_DIR = "$HOME\.lite-ide"
+    Set-Location C:\path\to\project
+    lite-ide server install
+    lite-ide server status
+
+  To register this template with the generated PowerShell launcher, edit the paths and run:
+    $xml = Get-Content lite-ide-task.xml -Raw -Encoding UTF8
+    $xml.Replace('encoding="UTF-8"', 'encoding="UTF-16"') | Set-Content lite-ide-task-utf16.xml -Encoding Unicode
+    schtasks /Create /TN "lite-ide" /XML lite-ide-task-utf16.xml /F
+    schtasks /Run /TN "lite-ide"
+
+  Task settings:
+    Runs %APPDATA%\lite-ide\lite-ide.ps1 with -WindowStyle Hidden so the
+    server runs without a console window and writes logs to %USERPROFILE%\lite-ide.log.
+-->
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>lite-ide — lightweight IDE workbench (auto-start at logon)</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+    </LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>false</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <IdleSettings>
+      <StopOnIdleEnd>false</StopOnIdleEnd>
+      <RestartOnIdle>false</RestartOnIdle>
+    </IdleSettings>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <WakeToRun>false</WakeToRun>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>7</Priority>
+    <RestartOnFailure>
+      <Interval>PT1M</Interval>
+      <Count>3</Count>
+    </RestartOnFailure>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe</Command>
+      <Arguments>-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "%APPDATA%\lite-ide\lite-ide.ps1"</Arguments>
+      <WorkingDirectory>%USERPROFILE%</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>

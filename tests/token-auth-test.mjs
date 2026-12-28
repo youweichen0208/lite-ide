@@ -1,0 +1,110 @@
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/fixture-env.mjs";
+// LITE_IDE_TOKEN optional auth — protocol smoke test (zero token).
+//
+// When LITE_IDE_TOKEN is set on the server:
+//   1. /api/health stays open (monitoring probes)
+//   2. HTTP requests without a valid token → 401
+//   3. ?token= query param accepted + Set-Cookie lite_ide_token issued
+//   4. Authorization: Bearer / X-Lite-IDE-Token headers accepted
+//   5. WS upgrade without token → rejected; with ?token= → connects
+// Without LITE_IDE_TOKEN everything behaves as before (no auth middleware).
+//
+// Usage: npm run build && node tests/token-auth-test.mjs [port]
+import WebSocket from "ws";
+import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const requested = process.argv[2] && Number(process.argv[2]);
+const TOKEN = "s3cret-token-xyz";
+const base = mkdtempSync(join(tmpdir(), "pi-web-tokenauth-"));
+const workdir = join(base, "work");
+const dataDir = join(base, "data");
+mkdirSync(workdir, { recursive: true });
+const server = await startIsolatedHarness({
+	env: { LITE_IDE_CWD: workdir, LITE_IDE_TOKEN: TOKEN, ...profileEnv(dataDir) },
+	...(requested !== undefined && { nextPort: () => requested, attempts: 1 }),
+});
+const PORT = server.port;
+let passed = 0;
+let failed = 0;
+function check(name, cond, extra = "") {
+	if (cond) {
+		passed++;
+		console.log(`  ok - ${name}`);
+	} else {
+		failed++;
+		console.error(`  FAIL - ${name} ${extra}`);
+	}
+}
+const url = (p) => `http://127.0.0.1:${PORT}${p}`;
+
+
+/** WS connect that resolves only when the socket opens; rejects otherwise. */
+function wsTry(path) {
+	return new Promise((resolve, reject) => {
+		const ws = new WebSocket(`ws://127.0.0.1:${PORT}${path}`);
+		const timer = setTimeout(() => {
+			ws.terminate();
+			reject(new Error("timeout"));
+		}, 4000);
+		ws.on("open", () => {
+			clearTimeout(timer);
+			ws.close();
+			resolve(true);
+		});
+		ws.on("error", (err) => {
+			clearTimeout(timer);
+			resolve({ error: err.message }); // upgrade rejection surfaces here
+		});
+	});
+}
+
+try {
+
+	// 1. health is open even with token auth enabled
+	const h = await fetch(url("/api/health"));
+	check("health open without token", h.status === 200);
+
+	// 2. protected route rejects missing/invalid token
+	const r1 = await fetch(url("/"));
+	check("GET / without token → 401", r1.status === 401);
+	const r2 = await fetch(url("/?token=wrong"));
+	check("GET / with wrong token → 401", r2.status === 401);
+	const api = await fetch(url("/api/file?path=x"));
+	check("GET /api/file without token → 401", api.status === 401);
+
+	// 3. query-param token accepted and cookie issued
+	const r3 = await fetch(url(`/?token=${encodeURIComponent(TOKEN)}`));
+	check("GET / with ?token= → 200", r3.status === 200);
+	const setCookie = r3.headers.get("set-cookie") ?? "";
+	check(
+		"Set-Cookie issues HttpOnly lite_ide_token",
+		setCookie.includes("lite_ide_token=") && setCookie.toLowerCase().includes("httponly"),
+		setCookie,
+	);
+
+	// 4. header-based tokens accepted
+	const r4 = await fetch(url("/"), { headers: { authorization: `Bearer ${TOKEN}` } });
+	check("Authorization: Bearer accepted", r4.status === 200);
+	const r5 = await fetch(url("/"), { headers: { "x-lite-ide-token": TOKEN } });
+	check("X-Lite-IDE-Token header accepted", r5.status === 200);
+
+	// 5. WS handshake enforcement
+	const wsNoToken = await wsTry("/ws");
+	check("WS without token rejected", typeof wsNoToken === "object", JSON.stringify(wsNoToken));
+	const wsOk = await wsTry(`/ws?token=${encodeURIComponent(TOKEN)}`);
+	check("WS with ?token= connects", wsOk === true, JSON.stringify(wsOk));
+	const wsBad = await wsTry("/ws?token=nope");
+	check("WS with wrong token rejected", typeof wsBad === "object");
+
+	console.log(`\n${passed} passed, ${failed} failed`);
+} catch (err) {
+	failed++;
+	console.error("test crashed:", err);
+} finally {
+	await server.stop();
+	rmSync(base, { recursive: true, force: true });
+	process.exit(failed === 0 ? 0 : 1);
+}

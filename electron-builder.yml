@@ -1,0 +1,100 @@
+# Lite IDE Electron 打包配置
+# 构建：npm run build:electron 或 npm run build:electron:mac / :win / :linux
+# 推送 v* 标签后由 release-desktop.yml 构建并发布到 GitHub Releases。
+
+appId: com.youweichen.lite-ide
+productName: Lite IDE
+copyright: Copyright © 2026 youweichen
+
+# 显式指定可执行文件名，避免 electron-builder 26.x 从带 scope 的 package.json name 推导。
+executableName: lite-ide
+
+directories:
+  output: release
+  buildResources: build
+
+# 不用 asar：server 通过 ELECTRON_RUN_AS_NODE=1 以独立 Node ESM 子进程运行，
+# 且 node-pty 需要从磁盘 dlopen 原生 .node 模块；关闭 asar 后 dist / web/dist / node_modules
+# 平铺在 Resources/app/ 下，与开发态完全同构。
+asar: false
+
+files:
+  - "dist/**/*"
+  - "web/dist/**/*"
+  - "electron/**/*"
+  - "bin/**/*"
+  - "LICENSE"
+  - "README.md"
+
+npmRebuild: true
+
+icon: build/icon.png
+
+# macOS
+mac:
+  target:
+    - target: dmg
+      arch:
+        - arm64
+    - target: zip
+      arch:
+        - arm64
+  icon: build/icon.icns
+  category: public.app-category.developer-tools
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  identity: null
+  artifactName: "lite-ide-${version}-mac-${arch}.${ext}"
+
+afterPack: build/afterPack.cjs
+
+# Windows
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+    - target: zip
+      arch:
+        - x64
+  icon: build/icon.ico
+  signExecutable: false
+  artifactName: "lite-ide-${version}-win-x64.${ext}"
+
+portable:
+  unpackDirName: true
+
+nsis:
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Lite IDE
+  artifactName: "lite-ide-${version}-setup-x64.${ext}"
+
+# Linux
+linux:
+  executableName: lite-ide
+  target:
+    - target: AppImage
+      arch:
+        - x64
+    - target: deb
+      arch:
+        - x64
+  category: Development
+  artifactName: "lite-ide-${version}-linux-${arch}.${ext}"
+
+deb:
+  packageName: lite-ide
+
+publish:
+  provider: github
+  owner: youweichen0208
+  repo: lite-ide
+  releaseType: draft

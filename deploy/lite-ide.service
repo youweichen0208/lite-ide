@@ -1,0 +1,28 @@
+# lite-ide systemd unit — Linux auto-start on boot.
+#
+# Install (adjust User/WorkingDirectory/Environment to taste):
+#   sudo npm i -g @youweichen/lite-ide
+#   sudo cp deploy/lite-ide.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now lite-ide
+#   sudo systemctl status lite-ide
+#
+# Logs: journalctl -u lite-ide -f
+
+[Unit]
+Description=lite-ide — lightweight Web & Electron IDE workbench
+After=network.target
+
+[Service]
+Type=simple
+User=YOUR_USER
+WorkingDirectory=/home/YOUR_USER
+Environment=PORT=8787
+Environment=LITE_IDE_DATA_DIR=/home/YOUR_USER/.lite-ide
+Environment=LITE_IDE_CWD=/home/YOUR_USER
+ExecStart=/usr/bin/lite-ide
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,143 @@
+import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
+/* SCM v2 features protocol test: lazy history, remote branches, and the
+ * git-dir watcher (external change → scm_changed push).
+ * Run: npm run build && node scm-features-test.mjs */
+import { execSync } from "node:child_process";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import WebSocket from "ws";
+import { testEnv, scrubHostEnv } from "./lib/test-env.mjs";
+
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/fixture-env.mjs";
+
+scrubHostEnv();
+
+const workdir = mkdtempSync(join(tmpdir(), "piweb-scmfeat-"));
+const repo = join(workdir, "repo");
+
+let pass = 0;
+let fail = 0;
+function check(name, cond) {
+	if (cond) {
+		pass++;
+		console.log(`  ✓ ${name}`);
+	} else {
+		fail++;
+		console.log(`  ✗ FAIL: ${name}`);
+	}
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---- throwaway repo with a local commit + a fake remote ----
+execSync(`mkdir repo`, { cwd: workdir, stdio: "ignore" });
+execSync("git init -b main", { cwd: repo, stdio: "ignore" });
+execSync("git config user.name t", { cwd: repo, stdio: "ignore" });
+execSync("git config user.email t@t.local", { cwd: repo, stdio: "ignore" });
+writeFileSync(join(repo, "a.txt"), "one\n");
+execSync("git add -A && git commit -m init", { cwd: repo, stdio: "ignore" });
+// bare "remote" + a pushed branch so refs/remotes/origin/feature exists
+const remotePath = join(workdir, "remote.git");
+execSync(`git init --bare ${JSON.stringify(remotePath)}`, { stdio: "ignore" });
+execSync(`git remote add origin ${remotePath}`, { cwd: repo, stdio: "ignore" });
+execSync("git checkout -b feature", { cwd: repo, stdio: "ignore" });
+writeFileSync(join(repo, "a.txt"), "two\n");
+execSync("git add -A && git commit -m feature-work", { cwd: repo, stdio: "ignore" });
+execSync("git push -u origin feature", { cwd: repo, stdio: "ignore", env: testEnv() });
+execSync("git checkout main", { cwd: repo, stdio: "ignore" });
+writeFileSync(join(repo, "new.txt"), "untracked content\nsecond line\n");
+writeFileSync(join(repo, "binary.bin"), Buffer.from([0, 1, 2, 3]));
+writeFileSync(join(repo, "large.txt"), "x".repeat(600 * 1024));
+
+async function main(PORT) {
+	console.log("server up");
+
+	const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
+	let reqId = 0;
+	const pending = new Map();
+	ws.on("message", (d) => {
+		const msg = JSON.parse(d.toString());
+		if (msg.type === "scm_data" && pending.has(msg.reqId)) {
+			pending.get(msg.reqId)(msg);
+			pending.delete(msg.reqId);
+		}
+	});
+	const send = (msg) =>
+		new Promise((resolve) => {
+			const id = ++reqId;
+			pending.set(id, resolve);
+			ws.send(JSON.stringify({ ...msg, reqId: id }));
+		});
+
+	await new Promise((r) => ws.on("open", r));
+	ws.send(JSON.stringify({ type: "hello", protocolVersion: PROTOCOL_VERSION, clientId: "scmfeat-test" }));
+	await sleep(600);
+
+	// -- status: local branch current, remote branch listed with flag ----
+	const st = await send({ type: "scm_status" });
+	check("status ok", st.ok && !st.notRepo);
+	check("current branch is main", st.branch === "main");
+	const feat = (st.branches ?? []).find((b) => b.name === "feature");
+	const remFeat = (st.branches ?? []).find((b) => b.name === "origin/feature");
+	check("local branch listed", !!feat);
+	check(
+		"remote branch listed with remote=origin",
+		!!remFeat && remFeat.remote === "origin",
+	);
+	check("history absent from status payload", !Array.isArray(st.history));
+	const untracked = await send({ type: "scm_filediff", path: "new.txt" });
+	check("untracked text returned", untracked.ok && untracked.untracked === true && untracked.untrackedKind === "text" && untracked.untrackedText === "untracked content\nsecond line\n");
+	const binary = await send({ type: "scm_filediff", path: "binary.bin" });
+	check("untracked binary identified", binary.ok && binary.untracked === true && binary.untrackedKind === "binary" && !binary.untrackedText);
+	const large = await send({ type: "scm_filediff", path: "large.txt" });
+	check("untracked text capped at 512 KB", large.ok && large.untrackedTruncated === true && large.untrackedText?.length === 512 * 1024);
+
+	// -- lazy history ----
+	const hist = await send({ type: "scm_history" });
+	check("history ok", hist.ok);
+	check(
+		"history has both commits",
+		(hist.history ?? []).length >= 2 &&
+			(hist.history ?? []).some((c) => c.subject === "feature-work"),
+	);
+
+	// -- external CLI commit → watcher pushes scm_changed ----
+	const dirtyPromise = new Promise((resolve) => {
+		const onMsg = (d) => {
+			const msg = JSON.parse(d.toString());
+			if (msg.type === "scm_changed") {
+				ws.off("message", onMsg);
+				resolve(true);
+			}
+		};
+		ws.on("message", onMsg);
+	});
+	writeFileSync(join(repo, "b.txt"), "new\n");
+	execSync("git add -A && git commit -m external", { cwd: repo, stdio: "ignore" });
+	const gotDirty = await Promise.race([
+		dirtyPromise,
+		sleep(8000).then(() => false),
+	]);
+	check("external commit pushed scm_changed", gotDirty);
+
+	// status after external change reflects it
+	const st2 = await send({ type: "scm_status" });
+	check(
+		"status sees the new commit's parent state (clean tree)",
+		st2.ok && (st2.files ?? []).length === 0,
+	);
+
+	ws.close();
+	console.log(`\n${pass} passed, ${fail} failed`);
+	process.exitCode = fail > 0 ? 1 : 0;
+}
+
+let server;
+try {
+	server = await startIsolatedHarness({ env: { LITE_IDE_CWD: repo, ...profileEnv(join(workdir, "data")) } });
+	await main(server.port);
+} finally {
+	await server?.stop();
+	rmSync(workdir, { recursive: true, force: true, maxRetries: 10 });
+}

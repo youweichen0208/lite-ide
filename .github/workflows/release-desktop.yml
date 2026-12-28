@@ -1,0 +1,352 @@
+# Lite IDE Electron Desktop Release CI
+# 手动运行只做全平台构建与验证，不创建或修改 Release。
+# 推送匹配 package.json 版本的 v* 标签后，三平台构建、验签、启动与渲染比对全部通过，才公开 GitHub Release。
+
+name: Release Desktop
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: "构建平台"
+        type: choice
+        options:
+          - all
+          - mac
+          - win
+          - linux
+        default: all
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  prepare-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Verify version matches tag
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "$GITHUB_EVENT_NAME" = push ]; then test "$GITHUB_REF_NAME" = "v$version"; fi
+
+  build-mac:
+    needs: prepare-release
+    if: ${{ github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'mac' }}
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Python (setuptools for node-gyp)
+        run: python3 -m pip install --upgrade setuptools --break-system-packages
+
+      - name: Check lockfile registry
+        run: npm run check:lockfile
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check desktop packaging and service configuration
+        run: node --test tests/desktop-package-test.mjs
+
+      - name: Build web + server
+        run: npm run build
+
+      - name: Verify IDE workbench and host capabilities
+        run: |
+          node tests/terminal-smoke-test.mjs
+          node tests/language-typescript-test.mjs
+
+      - name: Build Electron (macOS)
+        run: npx electron-builder build --mac --arm64 --publish never
+
+      - name: Verify packaged Lite IDE app
+        run: |
+          app="release/mac-arm64/lite-ide.app"
+          root="$app/Contents/Resources/app"
+          executable="$app/Contents/MacOS/lite-ide"
+          codesign --verify --deep --strict "$app"
+          node tests/packaged-server-start-test.mjs "$executable" "$root"
+          codesign --verify --deep --strict "$app"
+
+      - name: Verify packaged desktop rendering
+        run: node tests/windows-rendering-test.mjs "release/mac-arm64/lite-ide.app/Contents/MacOS/lite-ide"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-rendering-macos
+          path: tests/scratch/rendering
+          if-no-files-found: warn
+
+      - name: Verify DMG install
+        run: |
+          installed="$RUNNER_TEMP/lite-ide-installed"
+          mount="$RUNNER_TEMP/lite-ide-dmg"
+          mkdir -p "$installed" "$mount"
+          hdiutil attach release/*mac-arm64.dmg -mountpoint "$mount" -nobrowse -readonly
+          ditto "$mount/lite-ide.app" "$installed/lite-ide.app"
+          hdiutil detach "$mount"
+          codesign --verify --deep --strict "$installed/lite-ide.app"
+          node tests/packaged-server-start-test.mjs "$installed/lite-ide.app/Contents/MacOS/lite-ide" "$installed/lite-ide.app/Contents/Resources/app"
+          codesign --verify --deep --strict "$installed/lite-ide.app"
+
+      - name: Stage verified packages for the release job
+        if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: installers-mac
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+          overwrite: true
+          path: |
+            release/*.dmg
+            release/*.zip
+            release/*.blockmap
+            release/latest-mac.yml
+
+  build-win:
+    needs: prepare-release
+    if: ${{ github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'win' }}
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Python (setuptools for node-gyp)
+        run: python3 -m pip install --upgrade setuptools
+
+      - name: Check lockfile registry
+        run: npm run check:lockfile
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check desktop packaging and service configuration
+        shell: pwsh
+        run: |
+          ./tests/windows-package-wait-test.ps1
+          node --test tests/desktop-package-test.mjs
+
+      - name: Build web + server
+        run: npm run build
+
+      - name: Terminal smoke test (plain Node)
+        run: node tests/terminal-smoke-test.mjs
+
+      - name: Verify restart handoff on Windows
+        run: node tests/restart-handoff-test.mjs
+
+      - name: Verify TypeScript LSP service
+        run: node tests/language-typescript-test.mjs
+
+      - name: Install browser for IDE layout regression
+        run: npx playwright-core install chromium
+
+      - name: Verify IDE workbench layout on Windows
+        run: node tests/ide-three-column-layout-test.mjs
+
+      - name: Build Electron (Windows)
+        run: npx electron-builder build --win --x64 --publish never
+
+      - name: Verify packaged server and portable relaunch
+        shell: pwsh
+        run: |
+          node tests/packaged-server-start-test.mjs release/win-unpacked/lite-ide.exe release/win-unpacked/resources/app
+          if ($LASTEXITCODE -ne 0) { throw "Packaged server cannot start" }
+          $portable = Get-ChildItem release/*win-x64.exe | Select-Object -First 1
+          ./tests/portable-relaunch-test.ps1 -PortableExe $portable.FullName
+
+      - name: Verify packaged desktop rendering
+        run: node tests/windows-rendering-test.mjs release/win-unpacked/lite-ide.exe
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-rendering-windows
+          path: tests/scratch/rendering
+          if-no-files-found: warn
+
+      - name: Verify NSIS install
+        shell: pwsh
+        run: |
+          . ./tests/lib/windows-package.ps1
+          $dest = Join-Path $env:LOCALAPPDATA 'Programs\lite-ide-release-test'
+          $installer = Get-ChildItem "release/*setup-x64.exe" | Select-Object -First 1
+          $proc = Start-Process -FilePath $installer.FullName -ArgumentList @('/S', '/currentuser', "/D=$dest") -PassThru
+          Wait-LiteIdePackageExit $proc $installer.Name
+          node tests/packaged-server-start-test.mjs "$dest/lite-ide.exe" "$dest/resources/app"
+          if ($LASTEXITCODE -ne 0) { throw 'Installed server or terminal failed' }
+
+      - name: Stage verified packages for the release job
+        if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: installers-win
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+          overwrite: true
+          path: |
+            release/*.exe
+            release/*.zip
+            release/*.blockmap
+            release/latest.yml
+
+  build-linux:
+    needs: prepare-release
+    if: ${{ github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'linux' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install system deps (node-gyp)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-setuptools xvfb xauth libgtk-3-0t64 libnss3 libasound2t64 libgbm1
+
+      - name: Check lockfile registry
+        run: npm run check:lockfile
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check desktop packaging and service configuration
+        run: node --test tests/desktop-package-test.mjs
+
+      - name: Build web + server
+        run: npm run build
+
+      - name: Verify IDE workbench and host capabilities
+        run: |
+          node tests/terminal-smoke-test.mjs
+          node tests/language-typescript-test.mjs
+
+      - name: Build Electron (Linux)
+        run: npx electron-builder build --linux --x64 --publish never
+
+      - name: Verify packaged workbench
+        run: |
+          root="$PWD/release/linux-unpacked/resources/app"
+          executable="$PWD/release/linux-unpacked/lite-ide"
+          node tests/packaged-server-start-test.mjs "$executable" "$root"
+
+      - name: Verify AppImage without host FUSE
+        run: |
+          image=$(realpath release/*.AppImage)
+          extracted=$(mktemp -d)
+          (cd "$extracted" && "$image" --appimage-extract >/dev/null)
+          root="$extracted/squashfs-root"
+          node tests/packaged-server-start-test.mjs "$root/lite-ide" "$root/resources/app"
+
+      - name: Verify deb install and desktop rendering
+        run: |
+          sudo apt-get install -y ./release/*.deb
+          package=$(dpkg-deb -f release/*.deb Package)
+          test "$package" = lite-ide
+          test "$(dpkg-query -W -f='${Version}' "$package")" = "$(node -p "require('./package.json').version")"
+          root=$(dirname "$(dpkg -L "$package" | sed -n '\|/resources/app/package.json$|p')")
+          node tests/packaged-server-start-test.mjs "$root/../../lite-ide" "$root"
+          xvfb-run -a node tests/windows-rendering-test.mjs "$root/../../lite-ide"
+
+      - name: Stage verified packages for the release job
+        if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: installers-linux
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+          overwrite: true
+          path: |
+            release/*.deb
+            release/*.AppImage
+            release/latest-linux.yml
+
+  compare-rendering:
+    needs: [build-mac, build-win]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-rendering-*
+          path: rendering
+      - name: Compare Windows typography with macOS
+        run: node scripts/compare-desktop-rendering.mjs rendering
+
+  publish-release:
+    permissions:
+      contents: write
+      actions: read
+    needs: [build-mac, build-win, build-linux, compare-rendering]
+    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Require successful CI for the exact release commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          test "$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --limit 50 --json conclusion --jq 'any(.[]; .conclusion == "success")')" = true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installers-*
+          merge-multiple: true
+          path: installers
+      - name: Create GitHub release for tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          test "$RELEASE_TAG" = "v$version"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            test "$(gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft')" = true
+          else
+            args=(--verify-tag --title "$RELEASE_TAG" --draft --notes "Lite IDE desktop release $version")
+            if [[ "$version" == *-* ]]; then args+=(--prerelease); fi
+            gh release create "$RELEASE_TAG" "${args[@]}"
+          fi
+
+      - name: Verify attachments and publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          gh release upload "$RELEASE_TAG" installers/* --clobber
+          gh release view "$RELEASE_TAG" --json assets > /tmp/release-assets.json
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const version = JSON.parse(readFileSync('package.json')).version;
+          const names = new Set(JSON.parse(readFileSync('/tmp/release-assets.json')).assets.map(asset => asset.name));
+          for (const name of [`lite-ide-${version}-mac-arm64.dmg`, `lite-ide-${version}-mac-arm64.zip`, `lite-ide-${version}-setup-x64.exe`, `lite-ide-${version}-win-x64.exe`, `lite-ide-${version}-win-x64.zip`, `lite-ide-${version}-linux-x86_64.AppImage`, `lite-ide-${version}-linux-amd64.deb`, 'latest-mac.yml', 'latest.yml', 'latest-linux.yml']) {
+            if (!names.has(name)) throw new Error(`Missing release attachment: ${name}`);
+          }
+          NODE
+          gh release edit "$RELEASE_TAG" --draft=false

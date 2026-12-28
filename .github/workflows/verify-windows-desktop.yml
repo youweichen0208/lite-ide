@@ -1,0 +1,126 @@
+name: Verify Windows Desktop Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional published tag (e.g. v0.1.0) to diagnose"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-verify:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Python (setuptools for node-gyp)
+        run: python3 -m pip install --upgrade setuptools
+
+      - run: npm run check:lockfile
+      - run: npm ci
+      - run: npm run build
+
+      - name: Terminal smoke test (plain Node)
+        shell: pwsh
+        run: |
+          1..3 | ForEach-Object {
+            Write-Host "Terminal smoke round $_/3"
+            node tests/terminal-smoke-test.mjs
+            if ($LASTEXITCODE -ne 0) { throw "Terminal smoke round $_ failed" }
+          }
+
+      - name: Build Electron desktop app (real npmRebuild)
+        run: npm run build:electron:win -- --publish never
+
+      - name: Verify packaged server and portable relaunch
+        shell: pwsh
+        run: |
+          node tests/packaged-server-start-test.mjs release/win-unpacked/lite-ide.exe release/win-unpacked/resources/app
+          if ($LASTEXITCODE -ne 0) { throw "Packaged server cannot start" }
+          $portable = Get-ChildItem release/*win-x64.exe | Select-Object -First 1
+          ./tests/portable-relaunch-test.ps1 -PortableExe $portable.FullName
+
+      - name: Upload installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: lite-ide-windows
+          path: |
+            release/*.exe
+            release/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  diagnose-release:
+    if: ${{ inputs.release_tag != '' }}
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Download published Windows packages
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          gh release download $env:RELEASE_TAG --pattern '*win-x64.zip' --pattern '*setup-x64.exe' --dir "$env:RUNNER_TEMP/packages"
+          if ($LASTEXITCODE -ne 0) { throw "Release download failed" }
+      - name: Start published ZIP in a path with spaces and Chinese characters
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem "$env:RUNNER_TEMP/packages/*win-x64.zip" | Select-Object -First 1
+          $dest = "$env:RUNNER_TEMP/桌面测试/portable lite-ide"
+          Expand-Archive $zip.FullName $dest
+          node tests/packaged-server-start-test.mjs "$dest/lite-ide.exe" "$dest/resources/app"
+          if ($LASTEXITCODE -ne 0) { throw "Published ZIP cannot start" }
+      - name: Install NSIS and start installed server
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem "$env:RUNNER_TEMP/packages/*setup-x64.exe" | Select-Object -First 1
+          $dest = Join-Path $env:LOCALAPPDATA "Programs\lite-ide-test"
+          $proc = Start-Process -FilePath $installer.FullName -ArgumentList @('/S', '/currentuser', "/D=$dest") -PassThru
+          . ./tests/lib/windows-package.ps1
+          Wait-LiteIdePackageExit $proc $installer.Name
+          if (-not (Test-Path "$dest/lite-ide.exe")) {
+            $installed = Get-ChildItem "$env:LOCALAPPDATA/Programs" -Filter lite-ide.exe -Recurse | Select-Object -First 1
+            if (-not $installed) { throw "Installer exited without an installed lite-ide.exe" }
+            $dest = $installed.DirectoryName
+          }
+          Write-Host "Installed app: $dest"
+          node tests/packaged-server-start-test.mjs "$dest/lite-ide.exe" "$dest/resources/app"
+          if ($LASTEXITCODE -ne 0) { throw "Installed server cannot start" }
+
+  diagnose-portable:
+    if: ${{ inputs.release_tag != '' }}
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Download published portable EXE
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          gh release download $env:RELEASE_TAG --pattern '*win-x64.exe' --dir "$env:RUNNER_TEMP/portable-package"
+          if ($LASTEXITCODE -ne 0) { throw "Release download failed" }
+      - name: Verify portable first launch and relaunch
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem "$env:RUNNER_TEMP/portable-package/*win-x64.exe" | Select-Object -First 1
+          ./tests/portable-relaunch-test.ps1 -PortableExe $exe.FullName

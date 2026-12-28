@@ -1,0 +1,33 @@
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { subscribeFileMessages } from "./file-content-cache";
+import { FileDocument, type FileIdentity } from "./file-document";
+import type { ClientMessage, FileContent, ServerMessage } from "./types";
+
+export function useFileDocument(file: FileIdentity, send: (message: ClientMessage) => boolean, autoSave: boolean, connected: boolean, disabled: boolean, content: FileContent | null, result: Extract<ServerMessage, { type: "file_result" }> | null, changed?: { path: string } | null) {
+	const transport = useRef(send); transport.current = send;
+	// The preview host keys each mount by cwd:path.
+	const [document] = useState(() => new FileDocument(file, message => transport.current(message), autoSave));
+	const state = useSyncExternalStore(document.subscribe, document.getSnapshot);
+	useLayoutEffect(() => { document.observe(connected, disabled); }, [document, connected, disabled]);
+	useEffect(() => {
+		const unsubBus = subscribeFileMessages((msg) => {
+			if (msg.type === "file_content") document.receiveContent(msg);
+			else document.receiveResult(msg);
+		});
+		const disconnect = document.connect();
+		return () => {
+			disconnect();
+			unsubBus();
+		};
+	}, [document]);
+	useEffect(() => { document.receiveContent(content); }, [document, content]);
+	useEffect(() => { document.receiveResult(result); }, [document, result]);
+	useEffect(() => { if (changed) document.externalChanged(); }, [document, changed]);
+	useEffect(() => {
+		if (!document.dirty) return;
+		const prevent = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+		window.addEventListener("beforeunload", prevent);
+		return () => window.removeEventListener("beforeunload", prevent);
+	}, [document, state]);
+	return { document, ...state };
+}

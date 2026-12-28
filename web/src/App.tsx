@@ -1,0 +1,685 @@
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { FiX } from "react-icons/fi";
+import { useWorkbench } from "./use-workbench";
+import { useWorkspaceScm } from "./use-workspace-scm";
+import { ChangesProvider, useChanges } from "./changes-context";
+import { useT } from "./i18n";
+import { TopBar } from "./components/TopBar";
+import { WinterWorkbenchSnow } from "./components/WinterWorkbenchSnow";
+import { LeftPanel } from "./components/LeftPanel";
+import { FilesPanel } from "./components/FilesPanel";
+import { CodeWorkspace } from "./components/CodeWorkspace";
+import { FilePreviewContent, type FileNavigationGuard, type PreviewFile } from "./components/FilePreview";
+import { getCodeEditorHandle } from "./components/CodeFileEditor";
+import { CodeOutline } from "./components/CodeOutline";
+import type { ReferencesState } from "./components/ReferencesPanel";
+import type { PythonRunRequest } from "./components/PythonRunPanel";
+import { SnowyTerminalPane } from "./components/SnowyTerminalPane";
+import { FooterBar } from "./components/FooterBar";
+import { FluidDrawer } from "./components/FluidDrawer";
+import { EMPTY_NAV_HISTORY, pushNavigation, stepNavigation, type CodeNavHistoryState, type CodeNavTarget } from "./code-navigation";
+import { resetLanguageApiAvailability, type LanguageLocation, type LanguageSymbol } from "./language-client";
+
+const ChangesPanel = lazy(() => import("./components/ChangesPanel").then((m) => ({ default: m.ChangesPanel })));
+const SettingsModal = lazy(() => import("./components/SettingsModal").then((m) => ({ default: m.SettingsModal })));
+const CodeSearchModal = lazy(() => import("./components/CodeSearchModal").then((m) => ({ default: m.CodeSearchModal })));
+const ReferencesPanel = lazy(() => import("./components/ReferencesPanel").then((m) => ({ default: m.ReferencesPanel })));
+const PythonRunPanel = lazy(() => import("./components/PythonRunPanel").then((m) => ({ default: m.PythonRunPanel })));
+
+const LEFT_COLLAPSED_KEY = "pi-left-collapsed";
+const TERMINAL_OPEN_KEY = "pi-right-terminal-open";
+const TERMINAL_WIDTH_KEY = "pi-right-terminal-width";
+
+function readBool(key: string, fallback: boolean): boolean {
+	try {
+		const raw = localStorage.getItem(key);
+		return raw === null ? fallback : raw === "true";
+	} catch {
+		return fallback;
+	}
+}
+
+function readNum(key: string, fallback: number, min: number, max: number): number {
+	try {
+		const raw = localStorage.getItem(key);
+		if (raw === null) return fallback;
+		const parsed = Number(raw);
+		return Number.isFinite(parsed) ? Math.max(min, Math.min(max, parsed)) : fallback;
+	} catch {
+		return fallback;
+	}
+}
+
+function tabKey(file: PreviewFile): string {
+	return file.external ? `ext:${file.external.token}` : file.path;
+}
+
+function ReviewGate({
+	cwd,
+	ready,
+	scm,
+	workbench,
+	send,
+	onTerminal,
+	onRefresh,
+}: {
+	cwd: string;
+	ready: boolean;
+	scm: ReturnType<typeof useWorkspaceScm>;
+	workbench: ReturnType<typeof useWorkbench>["workbench"];
+	send: ReturnType<typeof useWorkbench>["send"];
+	onTerminal: () => void;
+	onRefresh: () => void;
+}) {
+	const changes = useChanges();
+	if (!changes?.open) return null;
+	return (
+		<ChangesPanel
+			cwd={cwd}
+			ready={ready}
+			refresh={onRefresh}
+			onTerminal={onTerminal}
+			results={workbench.scmPanelResults}
+			send={send}
+			data={workbench.scmDiffData}
+			notRepo={!scm.loaded || scm.notRepo}
+			branch={scm.branch}
+			defaultBase={scm.base}
+			branches={scm.branches}
+			dirty={workbench.scmDirty}
+			chatVisible={false}
+		/>
+	);
+}
+
+function TopBarWithReview(props: {
+	projectName: string;
+	cwd: string;
+	hasOpenFile: boolean;
+	onFileHeaderHost: (host: HTMLDivElement | null) => void;
+	sidebarCollapsed: boolean;
+	onToggleSidebar: () => void;
+	onOpenSearch: () => void;
+	changedCount: number;
+	terminalOpen: boolean;
+	onToggleTerminal: () => void;
+	onOpenSettings: () => void;
+}) {
+	const changes = useChanges();
+	const reviewOpen = !!changes?.open;
+	return (
+		<TopBar
+			projectName={props.projectName}
+			cwd={props.cwd}
+			hasOpenFile={props.hasOpenFile && !reviewOpen}
+			onFileHeaderHost={props.onFileHeaderHost}
+			sidebarCollapsed={props.sidebarCollapsed}
+			onToggleSidebar={props.onToggleSidebar}
+			onOpenSearch={props.onOpenSearch}
+			reviewOpen={reviewOpen}
+			changedCount={props.changedCount}
+			onToggleReview={() => changes?.set({ open: !reviewOpen, scope: changes.scope === "turn" ? "work" : changes.scope })}
+			terminalOpen={props.terminalOpen}
+			onToggleTerminal={props.onToggleTerminal}
+			onOpenSettings={props.onOpenSettings}
+		/>
+	);
+}
+
+export function App() {
+	const t = useT();
+	const { workbench, send, dismissNotice, terminal } = useWorkbench();
+	const cwd = workbench.state?.cwd ?? "";
+
+	const [vw, setVw] = useState(() => window.innerWidth);
+	useEffect(() => {
+		const onResize = () => setVw(window.innerWidth);
+		window.addEventListener("resize", onResize);
+		return () => window.removeEventListener("resize", onResize);
+	}, []);
+
+	const [leftCollapsed, setLeftCollapsed] = useState(() => readBool(LEFT_COLLAPSED_KEY, false));
+	const [terminalOpen, setTerminalOpen] = useState(() => readBool(TERMINAL_OPEN_KEY, true));
+	const [terminalWidth, setTerminalWidth] = useState(() => readNum(TERMINAL_WIDTH_KEY, 440, 320, 760));
+	const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+	const [reviewOpen, setReviewOpen] = useState(false);
+	const [searchOpen, setSearchOpen] = useState(false);
+	const [settingsOpen, setSettingsOpen] = useState(false);
+
+	const [recentFiles, setRecentFiles] = useState<{ path: string; name: string }[]>([]);
+	const [activeTab, setActiveTab] = useState<PreviewFile | null>(null);
+	const [topbarFileHost, setTopbarFileHost] = useState<HTMLDivElement | null>(null);
+	const [revealRequest, setRevealRequest] = useState<{ key: string; line: number; col?: number; seq: number } | null>(null);
+	const [referencesState, setReferencesState] = useState<ReferencesState | null>(null);
+	const [pythonRunRequest, setPythonRunRequest] = useState<PythonRunRequest | null>(null);
+	const [outlineState, setOutlineState] = useState<{ symbols: LanguageSymbol[]; loading: boolean; fileName?: string; visible: boolean }>({
+		symbols: [],
+		loading: false,
+		visible: false,
+	});
+
+	const [navState, setNavState] = useState<CodeNavHistoryState>(EMPTY_NAV_HISTORY);
+	const previewGuard = useRef<FileNavigationGuard | null>(null);
+	const revealSeq = useRef(0);
+	const pythonRunSeq = useRef(0);
+	const prevCwd = useRef(cwd);
+
+	// Reset LSP availability when WS reconnects so upgraded/restarted servers are detected.
+	useEffect(() => {
+		if (workbench.status === "open") resetLanguageApiAvailability();
+	}, [workbench.status]);
+
+	// Clear active file / recent files / references / outline when switching workspace directory.
+	useEffect(() => {
+		if (prevCwd.current === cwd) return;
+		prevCwd.current = cwd;
+		setRecentFiles([]);
+		setActiveTab(null);
+		setReferencesState(null);
+		setPythonRunRequest(null);
+		setOutlineState({ symbols: [], loading: false, visible: false });
+		setNavState(EMPTY_NAV_HISTORY);
+	}, [cwd]);
+
+	const toggleLeftCollapsed = useCallback(() => {
+		if (vw < 1180) {
+			setMobileDrawerOpen((v) => !v);
+			return;
+		}
+		setLeftCollapsed((prev) => {
+			const next = !prev;
+			try { localStorage.setItem(LEFT_COLLAPSED_KEY, String(next)); } catch { /* ignore */ }
+			return next;
+		});
+	}, [vw]);
+
+	const toggleTerminal = useCallback(() => {
+		setTerminalOpen((prev) => {
+			const next = !prev;
+			try { localStorage.setItem(TERMINAL_OPEN_KEY, String(next)); } catch { /* ignore */ }
+			return next;
+		});
+	}, []);
+
+	const workspaceScm = useWorkspaceScm(cwd, workbench.ready, workbench.scmDirty, workbench.scmData, send);
+
+	const guardRun = useCallback((action: () => void) => {
+		if (previewGuard.current) previewGuard.current(action);
+		else action();
+	}, []);
+
+	const rememberRecent = useCallback((file: PreviewFile) => {
+		if (file.external || file.evidence) return;
+		setRecentFiles((prev) => [
+			{ path: file.path, name: file.name },
+			...prev.filter((item) => item.path !== file.path),
+		].slice(0, 12));
+	}, []);
+
+	const openPreview = useCallback((path: string, name: string, line?: number, col?: number) => {
+		if (!cwd) return;
+		const nextFile: PreviewFile = { cwd, path, name };
+		const nextKey = tabKey(nextFile);
+		const doOpen = () => {
+			if (!activeTab || tabKey(activeTab) !== nextKey) {
+				const originTarget: CodeNavTarget | null = activeTab
+					? (activeTab.external
+						? { kind: "external", cwd, token: activeTab.external.token, displayPath: activeTab.external.displayPath, name: activeTab.name, line: 1, col: 1 }
+						: { kind: "workspace", cwd, path: activeTab.path, name: activeTab.name, line: 1, col: 1 })
+					: null;
+				const destTarget: CodeNavTarget = { kind: "workspace", cwd, path, name, line: line ?? 1, col: col ?? 1 };
+				setNavState((prev) => pushNavigation(prev, originTarget, destTarget));
+			}
+			rememberRecent(nextFile);
+			setActiveTab(nextFile);
+			if (line !== undefined) {
+				setRevealRequest({ key: nextKey, line, col: col ?? 1, seq: ++revealSeq.current });
+			}
+		};
+		if (activeTab && tabKey(activeTab) !== nextKey) guardRun(doOpen);
+		else doOpen();
+	}, [cwd, activeTab, guardRun, rememberRecent]);
+
+	const openLocation = useCallback((location: LanguageLocation, origin?: { line: number; col: number }) => {
+		if (!cwd) return;
+		const originTarget: CodeNavTarget | null = activeTab && origin
+			? (activeTab.external
+				? { kind: "external", cwd, token: activeTab.external.token, displayPath: activeTab.external.displayPath, name: activeTab.name, line: origin.line, col: origin.col }
+				: { kind: "workspace", cwd, path: activeTab.path, name: activeTab.name, line: origin.line, col: origin.col })
+			: null;
+		const destTarget: CodeNavTarget = location.kind === "external"
+			? { kind: "external", cwd, token: location.token, displayPath: location.displayPath, name: location.displayPath.split("/").at(-1) || location.displayPath, line: location.line, col: location.col }
+			: { kind: "workspace", cwd, path: location.path, name: location.path.split("/").at(-1) || location.path, line: location.line, col: location.col };
+		setNavState((prev) => pushNavigation(prev, originTarget, destTarget));
+
+		const nextFile: PreviewFile = location.kind === "external"
+			? { cwd, path: location.displayPath, name: destTarget.name, external: { token: location.token, displayPath: location.displayPath } }
+			: { cwd, path: location.path, name: destTarget.name };
+		const nextKey = tabKey(nextFile);
+		const doOpen = () => {
+			rememberRecent(nextFile);
+			setActiveTab(nextFile);
+			setRevealRequest({ key: nextKey, line: location.line, col: location.col, seq: ++revealSeq.current });
+		};
+		if (activeTab && tabKey(activeTab) !== nextKey) guardRun(doOpen);
+		else doOpen();
+	}, [cwd, activeTab, guardRun, rememberRecent]);
+
+	const navigateHistory = useCallback((direction: "back" | "forward") => {
+		const { next, target } = stepNavigation(navState, direction === "back" ? -1 : 1);
+		if (!target || !cwd) return;
+		setNavState(next);
+		const nextFile: PreviewFile = target.kind === "external"
+			? { cwd, path: target.displayPath, name: target.name, external: { token: target.token, displayPath: target.displayPath } }
+			: { cwd, path: target.path, name: target.name };
+		const nextKey = tabKey(nextFile);
+		const doOpen = () => {
+			rememberRecent(nextFile);
+			setActiveTab(nextFile);
+			setRevealRequest({ key: nextKey, line: target.line, col: target.col, seq: ++revealSeq.current });
+		};
+		if (activeTab && tabKey(activeTab) !== nextKey) guardRun(doOpen);
+		else doOpen();
+	}, [navState, cwd, activeTab, guardRun, rememberRecent]);
+
+	const closeActiveFile = useCallback(() => {
+		if (!activeTab) return;
+		guardRun(() => {
+			setActiveTab(null);
+			setOutlineState({ symbols: [], loading: false, visible: false });
+		});
+	}, [activeTab, guardRun]);
+
+	const handleRunPython = useCallback((path: string, name: string) => {
+		setPythonRunRequest({ path, name, seq: ++pythonRunSeq.current });
+	}, []);
+
+	const handleRunInTerminal = useCallback((command: string) => {
+		setTerminalOpen(true);
+		try { localStorage.setItem(TERMINAL_OPEN_KEY, "true"); } catch { /* ignore */ }
+		const activeWorkspaceId = workbench.state?.workspaceId ?? "";
+		const activeTerm = workbench.terminals.find((tm) => tm.running && (!activeWorkspaceId || tm.workspaceId === activeWorkspaceId));
+		if (activeTerm) {
+			send({ type: "terminal_input", terminalId: activeTerm.id, workspaceId: activeTerm.workspaceId, data: `${command}\n` });
+		}
+	}, [workbench.state?.workspaceId, workbench.terminals, send]);
+
+	// Listen for `open-tool-file` events emitted by ChangesPanel / Review file links.
+	useEffect(() => {
+		const onOpenToolFile = (event: Event) => {
+			const detail = (event as CustomEvent<{ path?: string; line?: number }>).detail;
+			if (!detail?.path) return;
+			const name = detail.path.split("/").at(-1) || detail.path;
+			openPreview(detail.path, name, detail.line);
+		};
+		window.addEventListener("lite-ide:open-tool-file", onOpenToolFile);
+		return () => window.removeEventListener("lite-ide:open-tool-file", onOpenToolFile);
+	}, [openPreview]);
+
+	// Global keyboard & mouse shortcuts (capture phase so CodeMirror doesn't swallow IDEA Back/Forward):
+	// - Cmd/Ctrl+P: quick search, Cmd/Ctrl+B: toggle sidebar
+	// - Navigate Back: Ctrl+Cmd+Left (macOS), Ctrl+Cmd+Horizontal-Wheel Left, Cmd+[, Cmd+Alt+Left, Ctrl+Alt+Left, Alt+Left, Ctrl+-, Mouse Back (button 3)
+	// - Navigate Forward: Ctrl+Cmd+Right (macOS), Ctrl+Cmd+Horizontal-Wheel Right, Cmd+], Cmd+Alt+Right, Ctrl+Alt+Right, Alt+Right, Ctrl+Shift+-, Mouse Forward (button 4)
+	useEffect(() => {
+		let lastWheelNavAt = 0;
+		const onKey = (event: KeyboardEvent) => {
+			if (event.isComposing) return;
+			const mod = event.metaKey || event.ctrlKey;
+			if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "p") {
+				event.preventDefault();
+				setSearchOpen(true);
+				return;
+			}
+			if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "b") {
+				event.preventDefault();
+				toggleLeftCollapsed();
+				return;
+			}
+			const isBack =
+				(event.ctrlKey && event.metaKey && !event.altKey && !event.shiftKey && event.key === "ArrowLeft") ||
+				(event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.key === "[") ||
+				(event.metaKey && event.altKey && !event.ctrlKey && !event.shiftKey && event.key === "ArrowLeft") ||
+				(event.ctrlKey && event.altKey && !event.metaKey && !event.shiftKey && event.key === "ArrowLeft") ||
+				(event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && event.key === "ArrowLeft") ||
+				(event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key === "-");
+			if (isBack) {
+				event.preventDefault();
+				event.stopPropagation();
+				navigateHistory("back");
+				return;
+			}
+			const isForward =
+				(event.ctrlKey && event.metaKey && !event.altKey && !event.shiftKey && event.key === "ArrowRight") ||
+				(event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.key === "]") ||
+				(event.metaKey && event.altKey && !event.ctrlKey && !event.shiftKey && event.key === "ArrowRight") ||
+				(event.ctrlKey && event.altKey && !event.metaKey && !event.shiftKey && event.key === "ArrowRight") ||
+				(event.altKey && !event.metaKey && !event.ctrlKey && !event.shiftKey && event.key === "ArrowRight") ||
+				(event.ctrlKey && event.shiftKey && !event.metaKey && !event.altKey && (event.key === "-" || event.key === "_"));
+			if (isForward) {
+				event.preventDefault();
+				event.stopPropagation();
+				navigateHistory("forward");
+			}
+		};
+		const onMouseUp = (event: MouseEvent) => {
+			if (event.button === 3) {
+				event.preventDefault();
+				navigateHistory("back");
+			} else if (event.button === 4) {
+				event.preventDefault();
+				navigateHistory("forward");
+			}
+		};
+		const onWheel = (event: WheelEvent) => {
+			if (!event.ctrlKey || !event.metaKey || event.altKey || event.shiftKey) return;
+			if (Math.abs(event.deltaX) <= Math.abs(event.deltaY) || Math.abs(event.deltaX) < 16) return;
+			event.preventDefault();
+			const now = Date.now();
+			if (now - lastWheelNavAt < 350) return;
+			lastWheelNavAt = now;
+			navigateHistory(event.deltaX < 0 ? "back" : "forward");
+		};
+		window.addEventListener("keydown", onKey, true);
+		window.addEventListener("mouseup", onMouseUp, true);
+		window.addEventListener("wheel", onWheel, { capture: true, passive: false });
+		return () => {
+			window.removeEventListener("keydown", onKey, true);
+			window.removeEventListener("mouseup", onMouseUp, true);
+			window.removeEventListener("wheel", onWheel, true);
+		};
+	}, [toggleLeftCollapsed, navigateHistory]);
+
+	// Drag resize handle for the right snowy terminal pane.
+	const startResizeTerminal = (event: React.PointerEvent<HTMLDivElement>) => {
+		event.preventDefault();
+		const startX = event.clientX;
+		const startWidth = terminalWidth;
+		const onMove = (e: PointerEvent) => {
+			const next = Math.max(320, Math.min(Math.min(760, Math.floor(window.innerWidth * 0.55)), startWidth + (startX - e.clientX)));
+			setTerminalWidth(next);
+		};
+		const onUp = () => {
+			window.removeEventListener("pointermove", onMove);
+			window.removeEventListener("pointerup", onUp);
+			try { localStorage.setItem(TERMINAL_WIDTH_KEY, String(terminalWidth)); } catch { /* ignore */ }
+		};
+		window.addEventListener("pointermove", onMove);
+		window.addEventListener("pointerup", onUp);
+	};
+
+	const leftOverlay = vw < 1180;
+	const singlePane = vw < 960;
+	const projectName = cwd.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) || cwd;
+	const activeFilePath = activeTab && !activeTab.external ? activeTab.path : undefined;
+	const refreshScm = useCallback(() => {
+		send({ type: "scm_status", reqId: 1 });
+	}, [send]);
+
+	return (
+		<ChangesProvider workspaceKey={cwd || "default"} active={workbench.ready} onOpenChange={setReviewOpen}>
+			<div
+				className={`app design-workspace ide-workbench-root${leftOverlay ? " left-overlay" : ""}${singlePane ? " single-pane-mode" : ""}`}
+				onPointerDownCapture={(event) => {
+					const menu = event.currentTarget.querySelector<HTMLDetailsElement>(".fp-more[open]");
+					if (menu && !menu.contains(event.target as Node)) menu.open = false;
+				}}
+				onKeyDown={(event) => {
+					if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
+					const menu = event.currentTarget.querySelector<HTMLDetailsElement>(".fp-more[open]");
+					if (menu) {
+						event.preventDefault();
+						menu.open = false;
+						menu.querySelector("summary")?.focus({ preventScroll: true });
+					}
+				}}
+			>
+				{workbench.protocolMismatch && (
+					<div className="protocol-banner" role="alert">
+						<span>{t("protocolMismatch")}</span>
+						<button type="button" onClick={() => location.reload()}>{t("refreshWorkspaceFiles")}</button>
+					</div>
+				)}
+
+				{workbench.notices.length > 0 && (
+					<div className="notices" role="status" aria-live="polite">
+						{workbench.notices.map((n) => (
+							<div key={n.id} className={`notice notice-${n.level}`}>
+								<span className="notice-text">{n.text}</span>
+								<button type="button" className="notice-close" aria-label={t("close")} onClick={() => dismissNotice(n.id)}>
+									<FiX aria-hidden="true" />
+								</button>
+							</div>
+						))}
+					</div>
+				)}
+
+				<WinterWorkbenchSnow />
+
+				<div className="ide-shell">
+					<FluidDrawer
+						side="left"
+						open={leftOverlay ? mobileDrawerOpen : true}
+						overlay={leftOverlay}
+						label={t("workspaceFiles")}
+						onOpen={() => setMobileDrawerOpen(true)}
+						onClose={() => setMobileDrawerOpen(false)}
+						className={`panel-drawer drawer-left ${mobileDrawerOpen ? "open" : ""}`}
+					>
+						<LeftPanel
+							directoryCollapsed={leftOverlay ? false : leftCollapsed}
+							onToggleDirectory={toggleLeftCollapsed}
+							ready={workbench.ready}
+							status={workbench.status}
+							cwd={cwd}
+							projects={workbench.projects}
+							projectWorkspaces={workbench.projectWorkspaces}
+							projectWorkspaceResult={workbench.projectWorkspaceResult}
+							dirBrowse={workbench.dirBrowse}
+							send={send}
+							active={!leftOverlay || mobileDrawerOpen}
+							renderFilesSection={(workspaceTreeProjects) => (
+								<div className="file-list-host" id="agent-files-pane">
+									<FilesPanel
+										workspaceProjects={workspaceTreeProjects}
+										selectedPath={activeFilePath}
+										onSearchFiles={() => setSearchOpen(true)}
+										active={workbench.ready && (!leftOverlay || mobileDrawerOpen)}
+										send={send}
+										files={workbench.files}
+										changed={workspaceScm.files}
+										notRepo={!workspaceScm.loaded || workspaceScm.notRepo}
+										fileChanged={workbench.fileChanged}
+										fileResult={workbench.fileResult}
+										cwd={cwd}
+										onPreview={(path, name) => {
+											if (leftOverlay) setMobileDrawerOpen(false);
+											openPreview(path, name);
+										}}
+										footer={outlineState.visible && activeTab && !reviewOpen ? (
+											<CodeOutline
+												symbols={outlineState.symbols}
+												loading={outlineState.loading}
+												fileName={outlineState.fileName}
+												onSelect={(line, col) => {
+													if (leftOverlay) setMobileDrawerOpen(false);
+													getCodeEditorHandle(document.querySelector(".code-workspace .fp-code-editor"))?.revealLine(line, col, true);
+												}}
+											/>
+										) : undefined}
+									/>
+								</div>
+							)}
+						/>
+					</FluidDrawer>
+
+					<div className="ide-main-column">
+						<TopBarWithReview
+							projectName={projectName}
+							cwd={cwd}
+							hasOpenFile={!!activeTab}
+							onFileHeaderHost={setTopbarFileHost}
+							sidebarCollapsed={leftOverlay ? !mobileDrawerOpen : leftCollapsed}
+							onToggleSidebar={toggleLeftCollapsed}
+							onOpenSearch={() => setSearchOpen(true)}
+							changedCount={workspaceScm.files.length}
+							terminalOpen={terminalOpen}
+							onToggleTerminal={toggleTerminal}
+							onOpenSettings={() => setSettingsOpen(true)}
+						/>
+
+						<div className={`layout ide-body${singlePane ? " single-pane" : ""}`}>
+							<main className="workbench-stage">
+								<div className="workbench-stage-primary">
+									{reviewOpen ? (
+										<Suspense fallback={<div className="fp-empty">{t("loading")}</div>}>
+											<ReviewGate
+												cwd={cwd}
+												ready={workbench.ready}
+												scm={workspaceScm}
+												workbench={workbench}
+												send={send}
+												onTerminal={() => setTerminalOpen(true)}
+												onRefresh={refreshScm}
+											/>
+										</Suspense>
+									) : (
+										<CodeWorkspace
+											file={activeTab}
+											filesDocked={!leftOverlay && !leftCollapsed}
+											onOpenFiles={() => {
+												if (leftOverlay) setMobileDrawerOpen(true);
+												else if (leftCollapsed) toggleLeftCollapsed();
+											}}
+											onSearchFiles={() => setSearchOpen(true)}
+										>
+											{activeTab && (
+												<FilePreviewContent
+													key={tabKey(activeTab)}
+													codeWorkspace
+													result={workbench.fileResult}
+													guard={previewGuard}
+													disabled={!workbench.ready}
+													connected={workbench.ready}
+													file={activeTab}
+													content={workbench.fileContent}
+													send={send}
+													onClose={closeActiveFile}
+													fileChanged={workbench.fileChanged}
+													scmChanged={!activeTab.external && workspaceScm.files.some((entry) => entry.path === activeTab.path)}
+													scmData={workbench.scmPanelResults.filediff ?? null}
+													scmDirty={workbench.scmDirty}
+													onOpenLocation={openLocation}
+													onShowReferences={setReferencesState}
+													onOutlineChange={setOutlineState}
+													revealRequest={revealRequest}
+													headerHost={!reviewOpen ? topbarFileHost : null}
+													canNavBack={navState.index > 0}
+													canNavForward={navState.index >= 0 && navState.index < navState.entries.length - 1}
+													onNavBack={() => navigateHistory("back")}
+													onNavForward={() => navigateHistory("forward")}
+													onRunPython={handleRunPython}
+												/>
+											)}
+										</CodeWorkspace>
+									)}
+								</div>
+
+								{pythonRunRequest && cwd && (
+									<div className="workbench-bottom-dock open ide-python-run-dock">
+										<Suspense fallback={null}>
+											<PythonRunPanel
+												cwd={cwd}
+												request={pythonRunRequest}
+												onJumpToFile={(path, name, line) => openPreview(path, name, line, 1)}
+												onRunInTerminal={handleRunInTerminal}
+												onClose={() => setPythonRunRequest(null)}
+											/>
+										</Suspense>
+									</div>
+								)}
+
+								{referencesState && (
+									<div className="workbench-bottom-dock open ide-references-dock">
+										<Suspense fallback={null}>
+											<ReferencesPanel
+												state={referencesState}
+												onOpenLocation={(loc) => openLocation(loc)}
+												onClose={() => setReferencesState(null)}
+											/>
+										</Suspense>
+									</div>
+								)}
+							</main>
+
+							{terminalOpen && !singlePane && (
+								<>
+									<div
+										className="ide-terminal-resizer"
+										role="separator"
+										tabIndex={0}
+										aria-orientation="vertical"
+										aria-label={t("terminal")}
+										aria-valuemin={320}
+										aria-valuemax={760}
+										aria-valuenow={terminalWidth}
+										onPointerDown={startResizeTerminal}
+										onKeyDown={(event) => {
+											const maxW = Math.min(760, Math.floor(window.innerWidth * 0.55));
+											let next: number | null = null;
+											if (event.key === "ArrowLeft") next = Math.min(maxW, terminalWidth + 24);
+											else if (event.key === "ArrowRight") next = Math.max(320, terminalWidth - 24);
+											else if (event.key === "Home") next = maxW;
+											else if (event.key === "End") next = 320;
+											if (next !== null) {
+												event.preventDefault();
+												setTerminalWidth(next);
+												try { localStorage.setItem(TERMINAL_WIDTH_KEY, String(next)); } catch { /* ignore */ }
+											}
+										}}
+									/>
+									<aside className="ide-terminal-column" style={{ width: terminalWidth }}>
+										<SnowyTerminalPane
+											active={terminalOpen}
+											workbench={workbench}
+											send={send}
+											terminal={terminal}
+										/>
+									</aside>
+								</>
+							)}
+						</div>
+					</div>
+				</div>
+
+				<FooterBar workbench={workbench} activeFilePath={activeFilePath} send={send} />
+
+				{searchOpen && (
+					<Suspense fallback={null}>
+						<CodeSearchModal
+							cwd={cwd}
+							activePath={activeFilePath}
+							recentFiles={recentFiles}
+							fileSearch={workbench.fileSearch}
+							send={send}
+							onClose={() => setSearchOpen(false)}
+							onPreviewFile={(path, name) => {
+								setSearchOpen(false);
+								openPreview(path, name);
+							}}
+							onOpenLocation={(loc) => {
+								setSearchOpen(false);
+								openLocation(loc);
+							}}
+						/>
+					</Suspense>
+				)}
+
+				{settingsOpen && (
+					<Suspense fallback={null}>
+						<SettingsModal onClose={() => setSettingsOpen(false)} />
+					</Suspense>
+				)}
+			</div>
+		</ChangesProvider>
+	);
+}

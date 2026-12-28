@@ -1,0 +1,91 @@
+# Lite IDE 架构与关键决策
+
+本文档由多轮设计方案、基准调研与 37 轮迭代验收蒸馏而成，供修改 LSP、Python 运行、性能优化、布局或桌面端时按需查阅。
+
+## 1. 系统拓扑
+
+```mermaid
+flowchart LR
+  subgraph Web["Web / Electron 渲染层（React + CodeMirror 6 + Xterm 6）"]
+    LP["LeftPanel + FilesPanel\nWorkspace 严格隔离 + IDEA 文件树 + CodeOutline"]
+    ED["CodeFileEditor (CM6) / RichMarkdownEditor\n无 Tab 单文档 + LRU 缓存 + 实时 Diff Gutter"]
+    PYUI["PythonRunPanel\nIDEA Run Console + Stdin + Traceback 跳转"]
+    TERM["SnowyTerminalPane + TermXterm\n冬日雪景 Canvas + 单 PTY"]
+  end
+
+  subgraph Server["Node 服务端（Express + WS v97 + 独立 HTTP 路由）"]
+    WC["WorkbenchClient (WS v97)\n文件读写 / Watch / SCM / 终端 / Workspace"]
+    LSP["server/language/ (/api/language/*)\nLanguageManager (LRU≤3) + 无泄漏 Overlay + ExternalTokens"]
+    PYR["server/python-runner.ts (/api/python/*)\nNDJSON 流式执行 + python-env 解释器发现"]
+    TSGO["typescript-lsp (tsgo 7.1.2)"]
+    PYRT["pyright 1.1.414 (bundled)"]
+    PTY["node-pty + ripgrep (rg) + git"]
+    WC --> PTY
+    LSP --> TSGO & PYRT
+  end
+
+  LP & ED & TERM <--> WC
+  ED & LP --> LSP
+  PYUI --> PYR
+```
+
+- **协议边界**：WebSocket 保持 **v97**；LSP（`/api/language/*`）与 Python 运行（`/api/python/*`）全部走独立 HTTP 路由（复用 `originAllowed`、JSON Content-Type、`withToken`、`clientId` 与 `!switchingWorkspace && cwd === req.cwd` 校验），连旧服务端返回 404/非 JSON 时前端静默降级不抛错。
+
+---
+
+## 2. 关键架构决策与实测基准
+
+### 2.1 TypeScript LSP 选型：`tsgo`（`typescript@7.1.2`）+ 根 `tsconfig.json`
+
+同等真仓实测（含 solution 风格根 `tsconfig.json`，不改动三份子配置、不加 `composite`、零多余 `.d.ts`/`.tsbuildinfo`）：
+
+| 指标 | 方案 A（`ts 5.9.3` + `tsls 5.3.0`，禁用 syntax server） | 方案 B（`typescript-lsp: npm:typescript@7.1.2` `tsgo`） | 选型结论 |
+| --- | --- | --- | --- |
+| 冷启动 `definition` | `985 ms` | **`89 ms`（-91%）** | 选方案 B |
+| 进程树内存 RSS | `1,249 MB` | **`500 MB`（-60%）** | 选方案 B |
+| `killPidTree` 跨文件引用 | 17 处 / 7 文件（`45 ms`） | 17 处 / 7 文件（**`3 ms`**） | 选方案 B |
+| 恶意 `tsconfig` 插件免疫 | 依赖配置禁用 | Go 原生进程物理不可执行 JS 插件 | 选方案 B |
+
+**必须保留的配套约束**：
+- `typescript@7.1.2` 不提供 `ts.createSourceFile` 等 JS AST API，因此 `typescript@5.9.3` 必须保留在 `devDependencies` 服务 `tsc` 与校验脚本，`typescript-lsp` 以 npm 别名并行安装。
+- `tsgo` 不自动监听磁盘变更，须由服务端在 `FilesService.writeFile` 与 `/api/scm-operation` 成功后主动推送 `workspace/didChangeWatchedFiles`。
+
+### 2.2 性能剖析与「不重写 Rust 后端」决策
+
+实测剖析结论：
+- Node 后端读盘 + SHA-256 仅 **`0.57–0.89 ms`**（连 940 KB `styles.css` 也 `< 1 ms`），后端 I/O **不是瓶颈**；
+- 真正的卡顿来自前端无缓存重建、单槽位 `fileContent` 竞态、空跑同步 `highlightLines()`、每次切文件触发 5 个 `git` 子进程风暴与未分包的重型编辑器依赖。
+
+**架构落地方案**：
+1. 已落地：`web/src/file-content-cache.ts`（40 文件 / 16 MiB 有界 LRU 缓存，切文件 `< 5 ms` 零白屏）、`requestId` 文件消息订阅、移除无用同步 `highlightLines()`、`React.lazy` 懒加载 `RichMarkdownEditor` / `ChangesPanel` / `SettingsModal` / `FileGitHistoryPanel` / `PythonRunPanel` / `SqlitePreview`、服务端 `scmQuery("status")` 1.5s 合并缓存与 `readFile` SHA-256 缓存、生产轻量启动脚本 `npm run start:prod`。
+2. **Rust 长期定位**：不重写 Node HTTP/WS 后端（省 `< 1 ms` 且重做 Windows ConPTY 成本极高）；未来仅当明确追求「整机桌面内存 `< 100 MB`」或「10 万+ 文件仓零 `git` 子进程」时，再立项用 **Tauri 2（替换 Electron Chromium 壳）** 或 `gix` 原生 Git 插件。
+
+### 2.3 Python LSP（内置 Pyright）与文件内运行控制台
+
+- **共享解释器发现（`server/python-env.ts`）**：优先级 `.venv`/`venv`/`env` > `VIRTUAL_ENV`/`CONDA_PREFIX` > `uv` 托管高版本 Python > 系统 `$PATH`；按工作区缓存 30s 并以 `realpathSync` 去重。
+- **Pyright 协议兼容（`server/language/engines/python.ts` & `manager.ts`）**：
+  - 优先工作区 `.venv` / `$PATH` 的 `basedpyright-langserver`/`pyright-langserver`，默认回退内置 `node_modules/pyright/langserver.index.js`（由当前 Node + `ELECTRON_RUN_AS_NODE=1` 启动）。
+  - 与 `tsgo` 不同，Pyright 必须先收到 `textDocument/didOpen` 才会响应查询；`ServerInstance.openedDiskDocs` 负责按 `mtimeMs` 同步磁盘打开态，并在进入脏草稿 overlay 时平滑切换。
+  - `LspConnection` 响应 Pyright 主动发起的 `workspace/configuration`，用户切换解释器时实时推送 `workspace/didChangeConfiguration`。
+- **Python Run Console（`server/python-runner.ts` & `PythonRunPanel.tsx`）**：
+  - 支持顶栏 `▶`、行号槽 `if __name__ == "__main__":` 绿色矢量 `▶`、快捷键 `⌃R` / `⌘⇧R`；运行前自动保存脏草稿。
+  - `POST /api/python/run` 输出 `application/x-ndjson` 流（`start`/`stdout`/`stderr`/`truncated`/`exit`），上限 `512 KiB`，默认 `30s` 超时可切不限时，支持刷题 Stdin 复用框、实时 `input()` 输入条、可点击 Traceback 跳行与 `-pid` 进程组强杀。
+
+---
+
+## 3. 安全、进程与构建红线
+
+1. **无泄漏 LSP Overlay**：每个请求携带 `{ path, dirty, hash?, text? }`；服务端未知 `hash` 时返回 `needText: true` 补传全文；遇到 `dirty: false`、文件保存、关闭、其他客户端查询或 30s 空闲超时，立即发 `didClose` 释放内存草稿。
+2. **外部只读声明令牌（`server/language/external-tokens.ts`）**：高熵随机 token，绑定 `(clientId, cwd)` 且 LRU 有界；颁发前强制 `realpathSync` 校验——拒绝 `~/.lite-ide/`、`~/.lite-ide-desktop/`、`~/.pi/`、`~/.ssh/`、`DATA_DIR`、`.env*`，仅放行源码/声明后缀（`.d.ts`/`.ts`/`.js`/`.pyi`/`.py`/`.java` 等），读取上限 `2 MiB`。
+3. **打包态环境变量与签名**：剥离 `LITE_IDE_TOKEN` 及凭据变量；保留 `ELECTRON_RUN_AS_NODE=1`；Python 探测与执行始终注入 `PYTHONDONTWRITEBYTECODE=1` 避免污染 macOS 已签名应用包；所有子进程 `detached: true` + `killPidTree` 兜底。
+4. **生产终端防假死（`web/vite.config.ts` `fixXtermDecrqmEnum`）**：`@xterm/xterm@6.0.0/lib/xterm.mjs` 的 `InputHandler.requestMode` 在 Rollup 生产打包中会裁掉未赋值局部声明 `let r;` 但保留 `void 0 || (i = {})`，运行 `omp` 等发送 DECRQM 的 TUI 时抛出 `ReferenceError: i is not defined` 锁死写入队列。必须保留 `fixXtermDecrqmEnum()` 构建插件。
+
+---
+
+## 4. UI、桌面端与交互规格
+
+- **JetBrains IDEA Islands 浮岛骨架**：外框 `#ebedf0`（暗色同步令牌）、三张纯白 `#ffffff` 圆角卡片、对称 `8px` 间距；左侧统一 `260px`（收起 `56px` 窄轨，`< 1180px` 转浮层抽屉零幽灵占位）；顶栏 Web `40px` / macOS Electron `46px`，顶栏所有控件统一 `28px` 高度与 `3px` 间距；脏态「保存」采用与雪景呼应的冰蓝轻胶囊。
+- **macOS Electron 标题栏防撞**：`titleBarStyle: "hidden"` 红绿灯固定在 `(x: 18..70, y: 17..29)`；Workspace 切换器 `padding-left: 78px`；`.project-panel-toggle` 禁止 `position: fixed`；`.ide-workbench-root > .notices` 固定为底部居中 `position: fixed` 浮层 Toast，绝不挤压顶部栏。
+- **Workspace 严格隔离**：`FilesPanel` 在已选 Workspace（`workspaceProjects !== undefined`）下严格只渲染成员目录，不混入外部 `cwd`；`LeftPanel` 自动把越界 `cwd` 对齐到 `selectedGroup.paths[0]`；`workbench-client.ts` 静默忽略已切走 `workspaceId` 的过期 `terminal_create`。
+- **IDEA 代码导航**：捕获阶段全局 Back/Forward（macOS `⌃⌘←/→`、`⌃⌘` 横向滚轮/横滑、`⌘[/]`、`⌘⌥←/→`、`Ctrl+Alt+←/→`、`Alt+←/→`、`Ctrl+-`、鼠标侧键 3/4）；`F12` / `⌘+Click` 支持「Go to Declaration or Usages」（在声明处点击弹出或直跳引用处），多目标弹出 IDEA 风格「选择定义」列表。
+- **实时 Diff Gutter 与回滚浮层**：`web/src/file-diff-markers.ts` 实时对比已保存基线与未保存草稿；点击红三角 `▸` 或绿竖条弹出 `DiffHunkPopover` 查看删除/改前内容、复制或一键可撤销回滚；相邻新增/修改行通过 `.join-bottom`（`border-radius: 0` + `height: calc(100% + 1px); margin-bottom: -1px`）无缝连成整条绿色竖条。

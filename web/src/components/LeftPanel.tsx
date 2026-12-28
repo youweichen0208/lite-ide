@@ -1,0 +1,427 @@
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import {
+	FiCheck,
+	FiChevronDown,
+	FiMoreHorizontal,
+	FiFolder,
+	FiFolderMinus,
+	FiEdit2,
+} from "react-icons/fi";
+import { LuBookPlus, LuFolderPlus } from "react-icons/lu";
+import type {
+	DirBrowse,
+	ProjectSummary,
+	ProjectWorkspaceCatalog,
+	ProjectWorkspaceAction,
+	ServerMessage,
+	ClientMessage,
+} from "../types";
+import { projectDisplayName, workspaceProjects, selectedProjectWorkspace, selectProjectWorkspace, PROJECT_WORKSPACE_SELECTION_EVENT } from "../project-workspaces";
+import { useDialogFocus } from "../use-dialog-focus";
+import { randomUuid } from "../uuid";
+import { FolderPickerModal } from "./FolderPickerModal";
+import type { WorkspaceTreeProject } from "./FilesPanel";
+import type { ConnStatus } from "../use-workbench";
+import { useI18n } from "../i18n";
+import { WorkspaceBook } from "./WorkspaceBook";
+
+function WorkspaceStart({ project = false, disabled, onClick }: { project?: boolean; disabled: boolean; onClick: () => void }) {
+	const { t } = useI18n();
+	const Icon = project ? LuFolderPlus : LuBookPlus;
+	const hintId = useId();
+	return <div className={project ? "workspace-welcome project-welcome" : "workspace-welcome"}>
+		<button type="button" className="workspace-start-create" disabled={disabled} onClick={onClick}
+			aria-haspopup="dialog" title={project ? t("projectStartHint") : undefined} aria-describedby={project ? undefined : hintId}>
+			<span>{t(project ? "workspaceAddFolder" : "workspaceNew")}</span>
+			<Icon aria-hidden="true" />
+		</button>
+		{!project && <small className="workspace-start-hint" id={hintId}>{t("workspaceStartHint")}</small>}
+	</div>;
+}
+
+function LpMenuPopover({ menuKey, className = "", children, point }: { menuKey: string; className?: string; children: ReactNode; point?: { x: number; y: number } }) {
+	const ref = useRef<HTMLDivElement>(null);
+	const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+	useLayoutEffect(() => {
+		const place = () => {
+			const anchor = document.querySelector<HTMLElement>(`.lp-menu-zone[data-menu-key="${CSS.escape(menuKey)}"] .lp-menu-trigger`);
+			const el = ref.current;
+			if ((!anchor && !point) || !el) return;
+			const rect = anchor?.getBoundingClientRect();
+			const width = el.offsetWidth;
+			const height = el.offsetHeight;
+			const left = Math.max(8, Math.min(point ? point.x : rect!.right - width, window.innerWidth - width - 8));
+			let top = point ? point.y : rect!.bottom + 4;
+			if (top + height > window.innerHeight - 8) top = Math.max(8, (point ? point.y : rect!.top) - height - 4);
+			setPos(prev => prev && prev.left === left && prev.top === top ? prev : { left, top });
+		};
+		place();
+		window.addEventListener("resize", place);
+		return () => window.removeEventListener("resize", place);
+	});
+	useEffect(() => {
+		if (!className.split(" ").includes("lp-action-menu") || !pos) return;
+		if (!ref.current?.contains(document.activeElement)) ref.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
+	}, [className, !!pos]);
+	return createPortal(
+		<div
+			ref={ref}
+			role="menu"
+			onKeyDown={event => {
+				if (!className.split(" ").includes("lp-action-menu")) return;
+				const buttons = Array.from(ref.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []);
+				if (!buttons.length || !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+				event.preventDefault();
+				const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+				const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : (index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
+				buttons[next].focus();
+			}}
+			className={`lp-menu-popover lp-menu-floating${className ? ` ${className}` : ""}`}
+			style={{ left: pos?.left ?? 0, top: pos?.top ?? 0, visibility: pos ? undefined : "hidden" }}
+		>
+			{children}
+		</div>,
+		document.querySelector(".design-workspace") ?? document.body,
+	);
+}
+
+interface LeftPanelProps {
+	directoryCollapsed: boolean;
+	onToggleDirectory: () => void;
+	renderFilesSection: (workspaceProjects: WorkspaceTreeProject[] | undefined) => ReactNode;
+	ready: boolean;
+	status: ConnStatus;
+	cwd: string;
+	projects: ProjectSummary[];
+	projectWorkspaces: ProjectWorkspaceCatalog | null;
+	projectWorkspaceResult: Extract<ServerMessage, { type: "project_workspace_result" }> | null;
+	dirBrowse: DirBrowse | null;
+	send: (
+		msg:
+			| { type: "list_projects" }
+			| Extract<ClientMessage, { type: "list_project_workspaces" | "project_workspace_action" }>
+			| { type: "set_cwd"; path: string; source?: "ui" }
+			| { type: "remove_project"; path: string }
+			| { type: "browse_dirs"; path?: string },
+	) => boolean;
+	active: boolean;
+}
+
+export const LeftPanel = memo(function LeftPanel({
+	directoryCollapsed,
+	onToggleDirectory,
+	renderFilesSection,
+	ready,
+	status,
+	cwd,
+	projects,
+	projectWorkspaces,
+	projectWorkspaceResult,
+	dirBrowse,
+	send,
+	active,
+}: LeftPanelProps) {
+	const { t } = useI18n();
+	const [selectedWorkspace, setSelectedWorkspace] = useState(selectedProjectWorkspace);
+	useEffect(() => {
+		const sync = (event: Event) => setSelectedWorkspace((event as CustomEvent<string>).detail);
+		window.addEventListener(PROJECT_WORKSPACE_SELECTION_EVENT, sync);
+		return () => window.removeEventListener(PROJECT_WORKSPACE_SELECTION_EVENT, sync);
+	}, []);
+	const [workspaceOpen, setWorkspaceOpen] = useState(false);
+	const [groupQuery, setGroupQuery] = useState("");
+	const [workspaceForm, setWorkspaceForm] = useState<"create" | string | null>(null);
+	const [workspaceName, setWorkspaceName] = useState("");
+	const [projectRename, setProjectRename] = useState<{ id: string; path: string; name: string } | null>(null);
+	const [workspacePending, setWorkspacePending] = useState<{ requestId: string; kind: ProjectWorkspaceAction["kind"]; path?: string } | null>(null);
+	const [workspaceError, setWorkspaceError] = useState("");
+	const [openMenu, setOpenMenu] = useState<string | null>(null);
+	const [contextMenuPoint, setContextMenuPoint] = useState<{ x: number; y: number }>();
+	const [confirmDel, setConfirmDel] = useState<string | null>(null);
+	const [picking, setPicking] = useState(false);
+
+	const switcherRef = useRef<HTMLDivElement>(null);
+	const switcherButton = useRef<HTMLButtonElement>(null);
+	const workspaceDialog = useDialogFocus<HTMLFormElement>();
+	const projectRenameDialog = useDialogFocus<HTMLFormElement>();
+
+	const groups = projectWorkspaces?.workspaces ?? [];
+	const selectedGroup = groups.find((w) => w.id === selectedWorkspace) ?? groups[0];
+	const matchingGroups = groupQuery.trim()
+		? groups.filter((g) => g.name.toLowerCase().includes(groupQuery.trim().toLowerCase()))
+		: groups;
+	const workspaceBusy = !ready || !!workspacePending;
+
+	const chooseWorkspace = (id: string) => {
+		selectProjectWorkspace(id);
+		setSelectedWorkspace(id);
+		setWorkspaceOpen(false);
+		autoSyncedCwdRef.current = "";
+		const target = groups.find((g) => g.id === id);
+		if (target && target.paths.length > 0 && !target.paths.includes(cwd)) {
+			send({ type: "set_cwd", path: target.paths[0], source: "ui" });
+		}
+	};
+
+	const autoSyncedCwdRef = useRef("");
+	useEffect(() => {
+		if (!ready || status !== "open" || !selectedGroup) return;
+		if (selectedGroup.paths.length === 0) return;
+		if (selectedGroup.paths.includes(cwd)) {
+			autoSyncedCwdRef.current = "";
+			return;
+		}
+		const targetPath = selectedGroup.paths[0];
+		const syncKey = `${selectedGroup.id}\0${targetPath}`;
+		if (autoSyncedCwdRef.current === syncKey) return;
+		autoSyncedCwdRef.current = syncKey;
+		send({ type: "set_cwd", path: targetPath, source: "ui" });
+	}, [ready, status, selectedGroup, cwd, send]);
+
+	const changeWorkspace = (action: ProjectWorkspaceAction) => {
+		if (!ready || !projectWorkspaces || workspacePending) return;
+		const requestId = randomUuid();
+		setWorkspaceError("");
+		setWorkspacePending({ requestId, kind: action.kind, path: "path" in action ? action.path : undefined });
+		send({ type: "project_workspace_action", revision: projectWorkspaces.revision, requestId, action });
+	};
+
+	useEffect(() => {
+		if (!workspacePending || !projectWorkspaceResult || projectWorkspaceResult.requestId !== workspacePending.requestId) return;
+		const finished = workspacePending;
+		setWorkspacePending(null);
+		if (!projectWorkspaceResult.ok) {
+			setWorkspaceError(projectWorkspaceResult.error || t("fileSaveFailed"));
+			return;
+		}
+		if (finished.kind === "create" && projectWorkspaceResult.workspaceId) {
+			selectProjectWorkspace(projectWorkspaceResult.workspaceId);
+			setSelectedWorkspace(projectWorkspaceResult.workspaceId);
+			setWorkspaceForm(null);
+		} else if (finished.kind === "rename") {
+			setWorkspaceForm(null);
+		} else if (finished.kind === "rename_project") {
+			setProjectRename(null);
+		} else if (finished.kind === "add") {
+			setPicking(false);
+			if (finished.path && finished.path !== cwd) send({ type: "set_cwd", path: finished.path, source: "ui" });
+		}
+	}, [projectWorkspaceResult, workspacePending, cwd, send, t]);
+
+	useEffect(() => {
+		if (!openMenu) return;
+		const close = (event: MouseEvent) => {
+			const target = event.target as HTMLElement;
+			if (target.closest(".lp-menu-popover") || target.closest(`.lp-menu-zone[data-menu-key="${CSS.escape(openMenu)}"]`)) return;
+			setOpenMenu(null);
+			setConfirmDel(null);
+		};
+		const onKey = (event: KeyboardEvent) => {
+			if (event.key === "Escape") {
+				setOpenMenu(null);
+				setConfirmDel(null);
+			}
+		};
+		document.addEventListener("mousedown", close);
+		document.addEventListener("keydown", onKey);
+		return () => {
+			document.removeEventListener("mousedown", close);
+			document.removeEventListener("keydown", onKey);
+		};
+	}, [openMenu]);
+
+	useEffect(() => {
+		if (!workspaceOpen) return;
+		const close = (event: MouseEvent) => {
+			const target = event.target as HTMLElement;
+			if (switcherRef.current?.contains(target) || target.closest(".lp-menu-popover")) return;
+			setWorkspaceOpen(false);
+		};
+		document.addEventListener("mousedown", close);
+		return () => document.removeEventListener("mousedown", close);
+	}, [workspaceOpen]);
+
+	useEffect(() => {
+		if (!active || !ready || status !== "open" || !cwd) return;
+		send({ type: "list_projects" });
+		send({ type: "list_project_workspaces" });
+	}, [active, ready, status, cwd, send]);
+
+	const projectName = (path: string) => projectDisplayName(path, selectedGroup, t("rootDir"));
+	const sortedProjects = workspaceProjects(projects, projectWorkspaces, selectedGroup?.id ?? "", "").sort((a, b) =>
+		Number(b.path === cwd) - Number(a.path === cwd) || a.path.localeCompare(b.path),
+	);
+
+	const workspaceSwitcherNode = (
+		<div className="compact-workspace-switcher" ref={switcherRef} onKeyDown={event => {
+			if (workspaceOpen && event.key === "Escape" && !event.nativeEvent.isComposing) {
+				event.preventDefault();
+				event.stopPropagation();
+				setWorkspaceOpen(false);
+				switcherButton.current?.focus();
+				return;
+			}
+			if (workspaceOpen && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+				const buttons = Array.from(switcherRef.current?.querySelectorAll<HTMLButtonElement>(".workspace-picker button:not(:disabled)") ?? []);
+				if (buttons.length) {
+					event.preventDefault();
+					const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+					buttons[(index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length].focus();
+				}
+			}
+		}}>
+			<button type="button" ref={switcherButton} className="compact-workspace-trigger"
+				title={selectedGroup?.name ?? t("workspaceSelect")}
+				aria-label={selectedGroup ? `${t("desktopWorkspace")} · ${selectedGroup.name}` : t("workspaceSelect")}
+				aria-expanded={workspaceOpen} aria-haspopup="dialog"
+				onClick={() => { setGroupQuery(""); setWorkspaceOpen(value => !value); }}>
+				<WorkspaceBook />
+				<small>{t("terminalWorkspace")}</small>
+				<span>{selectedGroup?.name ?? t("workspaceSelect")}</span>
+				<FiChevronDown aria-hidden="true" />
+			</button>
+			{workspaceOpen && <div className="workspace-picker" role="dialog" aria-label={t("workspaceSelect")}>
+				<input autoFocus type="search" aria-label={t("workspaceFilter")} placeholder={t("workspaceFilter")} value={groupQuery} onChange={event => setGroupQuery(event.target.value)} />
+				<div className="workspace-list">
+					{matchingGroups.map(group => <div className="workspace-list-row" key={group.id}>
+						<button className={selectedGroup?.id === group.id ? "active" : ""} disabled={!!workspacePending} onClick={() => chooseWorkspace(group.id)}>
+							<WorkspaceBook />
+							<span>{group.name}</span>
+							{selectedGroup?.id === group.id && <FiCheck className="workspace-selected-check" />}
+						</button>
+						<div className={`lp-menu-zone${openMenu === `ws:${group.id}` ? " is-open" : ""}`} data-menu-key={`ws:${group.id}`}>
+							<button className="lp-menu-trigger" aria-label={`${group.name} · ${t("more")}`} aria-haspopup="menu" aria-expanded={openMenu === `ws:${group.id}`} onClick={() => setOpenMenu(openMenu === `ws:${group.id}` ? null : `ws:${group.id}`)}><FiMoreHorizontal /></button>
+							{openMenu === `ws:${group.id}` && <LpMenuPopover menuKey={`ws:${group.id}`}>
+								<button role="menuitem" disabled={workspaceBusy} onClick={() => { setWorkspaceName(group.name); setWorkspaceForm(group.id); setOpenMenu(null); setWorkspaceOpen(false); }}>{t("workspaceRename")}</button>
+								<button role="menuitem" disabled={workspaceBusy} onClick={() => { if (window.confirm(t("workspaceDeleteHint"))) { changeWorkspace({ kind: "delete", id: group.id }); setOpenMenu(null); } }}>{t("workspaceDelete")}</button>
+							</LpMenuPopover>}
+						</div>
+					</div>)}
+					{!matchingGroups.length && <p className="panel-empty">{t("workspaceFilterEmpty")}</p>}
+				</div>
+				<div className="workspace-picker-actions">
+					{selectedGroup && <button type="button" disabled={workspaceBusy} onClick={() => {
+						switcherButton.current?.focus();
+						setWorkspaceOpen(false);
+						setPicking(true);
+					}}>
+						<LuFolderPlus aria-hidden="true" />{t("workspaceAddFolder")}
+					</button>}
+					<button type="button" className="workspace-picker-create" disabled={workspaceBusy} onClick={() => { setWorkspaceName(""); setWorkspaceForm("create"); setWorkspaceOpen(false); }}>
+						<LuBookPlus aria-hidden="true" />{t("workspaceNew")}
+					</button>
+				</div>
+			</div>}
+		</div>
+	);
+
+	return (
+		<aside className={`panel panel-left workspace-navigation compact-navigation ${directoryCollapsed ? "directory-collapsed" : ""}`}>
+			<div className="global-navigation">
+				<div className="workspace-actions" role="group" aria-label={t("quickActions")}>
+					{workspaceSwitcherNode}
+				</div>
+				{workspaceError && <p className="workspace-group-error" role="alert">{workspaceError}</p>}
+
+				<button type="button" className="compact-project-shortcut" title={t("expandProjects")} aria-label={t("expandProjects")} onClick={onToggleDirectory}>
+					<FiFolder aria-hidden="true" />
+				</button>
+
+				<div className="sidebar-body">
+					{!selectedGroup && (
+						<div className="workspace-directory">
+							<WorkspaceStart disabled={workspaceBusy} onClick={() => { setWorkspaceName(""); setWorkspaceForm("create"); }} />
+						</div>
+					)}
+					{selectedGroup && sortedProjects.length === 0 && (
+						<div className="workspace-directory">
+							<div className="panel-projects" role="region" aria-label={t("workspaceProjects")}>
+								<div className="projects-scroll">
+									<WorkspaceStart project disabled={workspaceBusy} onClick={() => setPicking(true)} />
+								</div>
+							</div>
+						</div>
+					)}
+					<div className="sidebar-files-section">
+						{renderFilesSection(projectWorkspaces === null ? [] : selectedGroup ? sortedProjects.map((p) => {
+							const isActive = cwd === p.path;
+							return {
+								path: p.path,
+								name: projectName(p.path),
+								active: isActive,
+								pending: false,
+								contextMenuKey: `proj:${p.path}`,
+								onSelect: () => {
+									if (!isActive) send({ type: "set_cwd", path: p.path, source: "ui" });
+								},
+								onMouseLeave: () => setConfirmDel((k) => (k === `proj:${p.path}` ? null : k)),
+								onContextMenu: (event) => {
+									event.preventDefault();
+									event.stopPropagation();
+									setConfirmDel(null);
+									setContextMenuPoint({ x: event.clientX, y: event.clientY });
+									setOpenMenu(`proj:${p.path}`);
+								},
+								onContextKeyDown: (event) => {
+									if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+										event.preventDefault();
+										const rect = event.currentTarget.getBoundingClientRect();
+										setConfirmDel(null);
+										setContextMenuPoint({ x: rect.left, y: rect.bottom });
+										setOpenMenu(`proj:${p.path}`);
+									}
+								},
+								menuZone: openMenu === `proj:${p.path}` ? (
+									<div className="lp-menu-zone is-open" data-menu-key={`proj:${p.path}`}>
+										<LpMenuPopover menuKey={`proj:${p.path}`} point={contextMenuPoint} className="workspace-project-menu lp-action-menu">
+											<button type="button" role="menuitem" disabled={workspaceBusy} onClick={() => { setOpenMenu(null); setWorkspaceError(""); setProjectRename({ id: selectedGroup.id, path: p.path, name: projectName(p.path) }); }}>
+												<FiEdit2 aria-hidden="true" /><span>{t("workspaceRename")}</span>
+											</button>
+											<div className="project-menu-divider" role="separator" />
+											<button type="button" role="menuitem" disabled={workspaceBusy} className="danger" onClick={() => {
+												if (confirmDel === `proj:${p.path}`) { changeWorkspace({ kind: "remove", id: selectedGroup.id, path: p.path }); setConfirmDel(null); setOpenMenu(null); }
+												else setConfirmDel(`proj:${p.path}`);
+											}}>
+												<FiFolderMinus aria-hidden="true" /><span>{confirmDel === `proj:${p.path}` ? t("deleteProjectConfirm") : t("workspaceRemoveProject")}</span>
+											</button>
+										</LpMenuPopover>
+									</div>
+								) : null,
+							};
+						}) : undefined)}
+					</div>
+				</div>
+			</div>
+
+			{projectRename && <div className="wiki-modal-backdrop"><form ref={projectRenameDialog} className="wiki-confirm workspace-name-dialog" role="dialog" aria-modal="true" aria-label={t("projectRenameTitle")} onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setProjectRename(null); } }} onSubmit={event => { event.preventDefault(); changeWorkspace({ kind: "rename_project", ...projectRename }); }}>
+				<h2>{t("projectRenameTitle")}</h2>
+				<label className="workspace-name-field"><span>{t("projectDisplayName")}</span><input autoFocus value={projectRename.name} maxLength={80} onFocus={event => event.currentTarget.select()} onChange={event => setProjectRename({ ...projectRename, name: event.target.value })} /></label>
+				<p>{t("projectRenameHint")}</p>
+				{workspaceError && <p role="alert">{workspaceError}</p>}
+				<div className="workspace-name-actions"><button type="button" onClick={() => setProjectRename(null)}>{t("cancel")}</button><button disabled={workspaceBusy || !projectRename.name.trim()}>{t("workspaceRename")}</button></div>
+			</form></div>}
+
+			{workspaceForm && <div className="wiki-modal-backdrop"><form ref={workspaceDialog} onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setWorkspaceForm(null); } }} className="wiki-confirm workspace-name-dialog" role="dialog" aria-modal="true" aria-label={t(workspaceForm === "create" ? "workspaceNew" : "workspaceRename")} onSubmit={event => { event.preventDefault(); changeWorkspace(workspaceForm === "create" ? { kind: "create", name: workspaceName } : { kind: "rename", id: workspaceForm, name: workspaceName }); }}>
+				<h2>{t(workspaceForm === "create" ? "workspaceNew" : "workspaceRename")}</h2>
+				<label className="workspace-name-field"><span>{t("workspaceName")}</span><input autoFocus placeholder={t("workspaceName")} aria-label={t("workspaceName")} value={workspaceName} maxLength={80} onChange={event => setWorkspaceName(event.target.value)} /></label>
+				{workspaceError && <p role="alert">{workspaceError}</p>}
+				<div className="workspace-name-actions"><button type="button" onClick={() => setWorkspaceForm(null)}>{t("cancel")}</button><button disabled={workspaceBusy || !workspaceName.trim()}>{t(workspaceForm === "create" ? "workspaceCreate" : "workspaceRename")}</button></div>
+			</form></div>}
+
+			{picking && selectedGroup && createPortal(
+				<FolderPickerModal
+					dirBrowse={dirBrowse}
+					initialPath={cwd || selectedGroup.paths[0]}
+					busy={workspaceBusy}
+					error={workspaceError}
+					pickLabel={t("workspaceAddProject")}
+					onBrowse={(path) => send({ type: "browse_dirs", path })}
+					onPick={(path) => changeWorkspace({ kind: "add", id: selectedGroup.id, path })}
+					onClose={() => setPicking(false)}
+				/>,
+				document.querySelector(".design-workspace") ?? document.body,
+			)}
+		</aside>
+	);
+});

@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  lite-ide launchd agent — macOS auto-start at login.
+
+  Install:
+    npm i -g @youweichen/lite-ide
+    cp deploy/com.youweichen.lite-ide.plist ~/Library/LaunchAgents/
+    # edit ProgramArguments / WorkingDirectory / LITE_IDE_CWD for your setup
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.youweichen.lite-ide.plist
+
+  Find the lite-ide binary path with: which lite-ide
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.youweichen.lite-ide</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/lite-ide</string>
+  </array>
+
+  <key>RunAtLoad</key>
+  <true/>
+
+  <key>KeepAlive</key>
+  <true/>
+
+  <key>WorkingDirectory</key>
+  <string>/Users/YOUR_USER</string>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PORT</key>
+    <string>8787</string>
+    <key>LITE_IDE_DATA_DIR</key>
+    <string>/Users/YOUR_USER/.lite-ide</string>
+    <key>LITE_IDE_CWD</key>
+    <string>/Users/YOUR_USER</string>
+  </dict>
+
+  <key>StandardOutPath</key>
+  <string>/tmp/lite-ide.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/lite-ide.err</string>
+</dict>
+</plist>

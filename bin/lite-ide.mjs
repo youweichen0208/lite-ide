@@ -1,0 +1,1453 @@
+#!/usr/bin/env node
+/**
+ * lite-ide CLI.
+ *
+ *   lite-ide                              启动生产服务器（前台，Ctrl+C 停止，自动打开浏览器）
+ *   lite-ide --port 9000 --cwd /path      同上，覆盖端口 / 工作目录 / 数据目录
+ *   lite-ide --no-browser                 启动但不自动打开浏览器
+ *   lite-ide --version | --help
+ *   lite-ide server install [选项]         安装系统服务（开机自启）并启动
+ *   lite-ide server shortcut [选项]        在桌面创建「一键启动」图标（启动服务并打开浏览器）
+ *   lite-ide server uninstall [选项]       卸载系统服务（同时移除桌面图标）
+ *   lite-ide server start|stop|restart|status [选项]
+ *
+ * 系统服务：
+ *   - macOS   → launchd 用户代理，label 默认 com.youweichen.lite-ide
+ *              （--name 自定义时 com.<name>.server），无需 sudo
+ *   - Linux   → systemd 单元 <name>.service（/etc/systemd/system/，自动 sudo）
+ *   - Windows → 计划任务（Task Scheduler / schtasks，登录后自启，无需管理员），
+ *              隐藏窗口启动（无黑窗）；PowerShell 启动脚本与任务 XML 生成在
+ *              %APPDATA%\lite-ide\
+ *
+ * 环境变量（前台与系统服务均适用）：PORT / LITE_IDE_CWD / LITE_IDE_DATA_DIR。
+ */
+import { spawnSync } from "node:child_process";
+import { createConnection } from "node:net";
+import { get as httpGet } from "node:http";
+import {
+	chmodSync,
+	copyFileSync,
+	cpSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	realpathSync,
+	readFileSync,
+	readdirSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { homedir, tmpdir, userInfo } from "node:os";
+import { dirname, join, relative, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+
+const BIN_DIR = dirname(fileURLToPath(import.meta.url));
+/** <pkg>/dist/server/index.js — the actual server entry. */
+const SERVER_ENTRY = join(BIN_DIR, "..", "dist", "server", "index.js");
+const NODE = process.execPath;
+let pkg = { version: "0.0.0" };
+try {
+	pkg = JSON.parse(readFileSync(join(BIN_DIR, "..", "package.json"), "utf8"));
+} catch {
+	// version is best-effort — the server itself doesn't need it
+}
+
+const HELP = `lite-ide v${pkg.version} — lightweight Web & Electron IDE workbench
+
+用法:
+  lite-ide                              启动服务器（前台，Ctrl+C 停止，自动打开浏览器）
+  lite-ide --port 9000 --cwd /path      启动并指定端口 / 工作目录 / 数据目录
+  lite-ide --no-browser                 启动但不自动打开浏览器
+  lite-ide server install [选项]        安装系统服务（开机自启）并启动
+  lite-ide server shortcut [选项]       在桌面创建「一键启动」图标（启动服务并打开浏览器）
+  lite-ide server uninstall [选项]      卸载系统服务（同时移除桌面图标）
+  lite-ide server start|stop|restart|status [选项]
+  lite-ide server quiesce [选项]        进入排空模式：拒绝新的编辑/连接，存量操作继续跑完
+  lite-ide server unquiesce [选项]      解除排空模式，恢复接收新请求
+  lite-ide --version / --help
+
+server 选项:
+  --port <n>        端口（默认 8787，或 $PORT）
+  --cwd <dir>       工作目录（默认 $LITE_IDE_CWD 或当前目录）
+  --data-dir <dir>  工作台数据目录（默认 $LITE_IDE_DATA_DIR 或 ~/.lite-ide）
+  --name <name>     服务名（默认 lite-ide；macOS 的 launchd label
+                    为 com.youweichen.lite-ide，自定义名时为 com.<name>.server）
+  --print           只打印将生成的配置文件，不实际安装
+
+平台: macOS → launchd 用户代理 · Linux → systemd · Windows → 计划任务（schtasks）
+      （Windows 任务登录后自启、无需管理员、隐藏窗口运行；stop 停止，uninstall 移除）
+快捷方式: Windows → 桌面 .lnk · macOS → 桌面 .command 启动器 · Linux → 桌面 .desktop 图标
+
+环境变量（前台与系统服务均适用）:
+  PORT / LITE_IDE_CWD / LITE_IDE_DATA_DIR
+  LITE_IDE_PRESERVE_PATH=1  保留启动时的 PATH，跳过额外的终端工具安装
+`;
+
+/** Minimum Node supported by the Lite IDE workbench and its SQLite session registry. */
+const NODE_MIN = [22, 19, 0];
+function checkNodeVersion() {
+	const v = process.versions.node.split(".").map(Number);
+	const tooOld =
+		v[0] < NODE_MIN[0] ||
+		(v[0] === NODE_MIN[0] && v[1] < NODE_MIN[1]) ||
+		(v[0] === NODE_MIN[0] && v[1] === NODE_MIN[1] && v[2] < NODE_MIN[2]);
+	if (tooOld) {
+		console.error(
+			`✖ lite-ide 需要 Node.js >= ${NODE_MIN.join(".")}（当前 ${process.versions.node}）。\n` +
+				`  请升级 Node：https://nodejs.org（或 nvm-windows / fnm）后重装：npm i -g @youweichen/lite-ide`,
+		);
+		process.exit(1);
+	}
+}
+
+function fail(msg) {
+	console.error(`✖ ${msg}`);
+	process.exit(1);
+}
+
+/** Run a command, inheriting stdio; exits on failure unless ignoreError. */
+function run(cmd, args, { ignoreError = false, silent = false } = {}) {
+	const res = spawnSync(cmd, args, {
+		stdio: silent ? ["inherit", "ignore", "ignore"] : "inherit",
+	});
+	if (!ignoreError && res.status !== 0) process.exit(res.status ?? 1);
+	return res;
+}
+
+/** Parse --flag value / --flag=value options; returns { opts, positionals }. */
+function parseFlags(argv) {
+	const opts = {
+		port: undefined,
+		cwd: undefined,
+		dataDir: undefined,
+		name: undefined,
+		print: false,
+		noBrowser: false,
+		force: false,
+		checkUpdates: false,
+		rollback: undefined,
+		help: false,
+	};
+	const positionals = [];
+	for (let i = 0; i < argv.length; i++) {
+		const a = argv[i];
+		const eq = a.indexOf("=");
+		const key = eq >= 0 ? a.slice(0, eq) : a;
+		const inline = eq >= 0 ? a.slice(eq + 1) : undefined;
+		const take = (flag) => {
+			if (inline !== undefined) return inline;
+			if (i + 1 < argv.length) {
+				i++;
+				return argv[i];
+			}
+			fail(`缺少选项 ${flag} 的值`);
+		};
+		switch (key) {
+			case "--port":
+				opts.port = take("--port");
+				break;
+			case "--cwd":
+				opts.cwd = take("--cwd");
+				break;
+			case "--data-dir":
+				opts.dataDir = take("--data-dir");
+				break;
+			case "--name":
+				opts.name = take("--name");
+				break;
+			case "--print":
+				opts.print = true;
+				break;
+			case "--no-browser":
+				opts.noBrowser = true;
+				break;
+			case "--force":
+				opts.force = true;
+				break;
+			case "--check-updates":
+				opts.checkUpdates = true;
+				break;
+			case "--rollback":
+				opts.rollback = take("--rollback");
+				break;
+			case "--help":
+			case "-h":
+				opts.help = true;
+				break;
+			default:
+				if (key.startsWith("-")) fail(`未知选项: ${key}`);
+				positionals.push(a);
+		}
+	}
+	return { opts, positionals };
+}
+
+// ---------------------------------------------------------------------------
+// 前台启动
+// ---------------------------------------------------------------------------
+
+/** Open a URL in the OS default browser; failures are ignored (best-effort). */
+function openBrowser(url) {
+	let res;
+	if (isMac) {
+		res = spawnSync("open", [url], { stdio: "ignore" });
+	} else if (isWin) {
+		res = spawnSync("cmd", ["/c", "start", "", url], { stdio: "ignore" });
+	} else {
+		res = spawnSync("xdg-open", [url], { stdio: "ignore" });
+	}
+	// spawnSync 不抛异常：命令缺失（headless 服务器）时在返回对象里带 error 字段。
+	if (res?.error) {
+		if (res.error.code === "ENOENT") {
+			console.warn(
+				`[browser] 未找到打开器 (${res.error.path || "command not found"})，` +
+					"headless 服务器可用 --no-browser 关闭自动打开"
+			);
+		} else {
+			console.warn("[browser] 打开浏览器失败:", res.error.message);
+		}
+	}
+}
+
+/**
+ * Poll `url` until the server answers (or ~15s pass), then open it in the
+ * default browser. The foreground server runs in this process, so the first
+ * HTTP response is the "listening" signal; if the server crashes meanwhile
+ * (e.g. port already taken), the pending timers die with the process and
+ * nothing is opened.
+ */
+function openBrowserWhenUp(url) {
+	const deadline = Date.now() + 15_000;
+	const attempt = () => {
+		const req = httpGet(url, (res) => {
+			res.resume();
+			console.log(`  🌐 已自动打开浏览器：${url}（--no-browser 可关闭）`);
+			openBrowser(url);
+		});
+		req.setTimeout(1000, () => {
+			req.destroy();
+			if (Date.now() < deadline) setTimeout(attempt, 150);
+		});
+		req.on("error", () => {
+			if (Date.now() < deadline) setTimeout(attempt, 150);
+		});
+	};
+	attempt();
+}
+
+async function startForeground(opts) {
+	if (opts.port) process.env.PORT = opts.port;
+	if (opts.cwd) process.env.LITE_IDE_CWD = resolve(opts.cwd);
+	if (opts.dataDir) process.env.LITE_IDE_DATA_DIR = resolve(opts.dataDir);
+	const url = `http://localhost:${String(
+		opts.port ?? process.env.PORT ?? "8787",
+	)}`;
+	await import(pathToFileURL(SERVER_ENTRY).href);
+	if (!opts.noBrowser) openBrowserWhenUp(url);
+}
+
+// ---------------------------------------------------------------------------
+// 系统服务管理
+// ---------------------------------------------------------------------------
+
+const isMac = process.platform === "darwin";
+const isLinux = process.platform === "linux";
+const isWin = process.platform === "win32";
+
+function uid() {
+	try {
+		return userInfo().uid;
+	} catch {
+		return process.getuid?.() ?? 501;
+	}
+}
+
+/** launchd label / systemd unit name / Windows task name for a service name. */
+function serviceLabel(name) {
+	if (isMac) {
+		return name === "lite-ide"
+			? "com.youweichen.lite-ide"
+			: `com.${name}.server`;
+	}
+	return name;
+}
+
+function launchAgentPlist(name) {
+	return join(
+		homedir(),
+		"Library",
+		"LaunchAgents",
+		`${serviceLabel(name)}.plist`,
+	);
+}
+
+function systemdUnitPath(name) {
+	return `/etc/systemd/system/${name}.service`;
+}
+
+/** Windows: per-user config dir (%APPDATA%\lite-ide) holding the .cmd wrapper + task XML. */
+function winServiceDir() {
+	return join(
+		process.env.APPDATA ?? join(homedir(), "AppData", "Roaming"),
+		"lite-ide",
+	);
+}
+
+function winCmdPath(name) {
+	return join(winServiceDir(), `${name}.cmd`);
+}
+
+function winPs1Path(name) {
+	return join(winServiceDir(), `${name}.ps1`);
+}
+
+function winTaskXmlPath(name) {
+	return join(winServiceDir(), `${name}.xml`);
+}
+
+function winLogPath() {
+	return join(homedir(), "lite-ide.log");
+}
+
+/** True when a scheduled task with this name exists (schtasks exits 0). */
+function winTaskExists(name) {
+	return (
+		spawnSync("schtasks", ["/Query", "/TN", name], { stdio: "ignore" })
+			.status === 0
+	);
+}
+
+// ---------------------------------------------------------------------------
+// 桌面快捷方式（server shortcut）
+// ---------------------------------------------------------------------------
+
+const SHORTCUT_LNK_NAME = "lite-ide.lnk"; // Windows 桌面快捷方式
+const SHORTCUT_MAC_NAME = "lite-ide.command"; // macOS 双击启动器
+const SHORTCUT_LINUX_NAME = "lite-ide.desktop"; // Linux 桌面图标
+
+/** 快捷方式图标（品牌 .ico，随包发布；.lnk / .desktop 指向它）。 */
+const APP_ICO_NAME = "lite-ide-logo.ico"; // 复制到用户目录后的稳定文件名（不用 <name>.ico：Windows 会残留损坏的图标缓存）
+const APP_ICO_SOURCE = join(BIN_DIR, "..", "web", "public", "icon.ico"); // 包内品牌图标源文件（10 帧多分辨率，DPI 密度帧保证桌面/任务栏各尺寸颜色不失真）
+/** Branded SVG logo (source of truth: web/public/favicon.svg) — used on Linux. */
+const APP_SVG_PACKAGE = join(BIN_DIR, "..", "web", "public", "favicon.svg");
+
+/** Windows: per-user copy of the branded .ico (stable path for the .lnk icon). */
+function winIcoPath() {
+	return join(winServiceDir(), APP_ICO_NAME);
+}
+
+/** Full path to Windows PowerShell 5.1. */
+function winPowershell() {
+	return join(
+		process.env.SystemRoot ?? "C:\\Windows",
+		"System32",
+		"WindowsPowerShell",
+		"v1.0",
+		"powershell.exe",
+	);
+}
+
+
+/** Full path to wscript.exe — a console-free host (no conhost window, so no black
+ * console box ever appears in the taskbar on double-click). Used as the .lnk target;
+ * it launches the .ps1 hidden via a thin VBS launcher. */
+function winWscript() {
+	return join(process.env.SystemRoot ?? "C:\\Windows", "System32", "wscript.exe");
+}
+
+/**
+ * Resolve the real node binary. fnm/volta/nvm shims (e.g. fnm_multishells)
+ * point into temp dirs that vanish when the installing shell exits — the
+ * baked-in launcher scripts must use the stable real path instead.
+ */
+function realNode() {
+	try {
+		return realpathSync(process.execPath);
+	} catch {
+		return process.execPath;
+	}
+}
+
+/** Windows: launcher ps1 the desktop .lnk runs (hidden). */
+function winShortcutPs1Path(name) {
+	return join(winServiceDir(), `${name}-shortcut.ps1`);
+}
+
+
+/** Windows: launcher vbs the desktop .lnk actually runs (wscript.exe, console-free). */
+function winShortcutVbsPath(name) {
+	return join(winServiceDir(), `${name}-shortcut.vbs`);
+}
+
+/** Windows: PID file of a shortcut-started (no scheduled task) instance. */
+function winPidFilePath(name) {
+	return join(winServiceDir(), `${name}.pid`);
+}
+
+/** Read the recorded PID of a shortcut-started Windows instance. */
+function winReadPid(name) {
+	try {
+		const pid = Number(readFileSync(winPidFilePath(name), "utf8").trim());
+		return Number.isInteger(pid) && pid > 0 ? pid : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** True when a PID exists (signal 0; EPERM means exists but not ours). */
+function pidAlive(pid) {
+	if (!pid) return false;
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (err) {
+		return err.code === "EPERM";
+	}
+}
+
+/** Single-quote a string for embedding in a POSIX shell script. */
+function shQuote(s) {
+	return "'" + s.replace(/'/g, `'\\''`) + "'";
+}
+
+/**
+ * Windows shortcut launcher. Double-click the .lnk → this script runs hidden:
+ * server already up → just open the browser; scheduled task installed → start
+ * it (manageable via `server stop`); otherwise run the server in the foreground
+ * of this hidden window and record its PID so `server stop` / `server
+ * uninstall` can terminate it too.
+ */
+function buildWinShortcutPs1(env, cwd, taskName, url, logPath, pidPath) {
+	const sets = Object.entries(env)
+		.map(([k, v]) => `$env:${k} = ${psQuote(v)}`)
+		.join("\r\n");
+	const node = realNode();
+	return [
+		"# Generated by: lite-ide server shortcut (rerun to change)",
+		"# Runs hidden from the desktop shortcut: if the server is already up it",
+		"# opens the browser; a scheduled task (if installed) is used; otherwise",
+		"# the server runs in the foreground of this hidden window and its PID is",
+		"# recorded so `server stop` / `server uninstall` can terminate it.",
+		"$ErrorActionPreference = 'Continue'",
+		`$url = ${psQuote(url)}`,
+		`$health = ${psQuote(url + "/api/health")}`,
+		`$taskName = ${psQuote(taskName)}`,
+		`$pidFile = ${psQuote(pidPath)}`,
+		`$log = ${psQuote(logPath)}`,
+		"",
+		"function Test-Up {",
+		"  try { return (Invoke-WebRequest -Uri $health -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200 } catch { return $false }",
+		"}",
+		"function Open-Browser { Start-Process $url | Out-Null }",
+		"",
+		"# 已在运行 → 直接打开浏览器",
+		"if (Test-Up) { Open-Browser; exit 0 }",
+		"",
+		"# 已安装计划任务 → 走服务启动（server stop 可管理）",
+		"if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {",
+		"  schtasks /Run /TN $taskName | Out-Null",
+		"  for ($i = 0; $i -lt 120; $i++) {",
+		"    Start-Sleep -Milliseconds 250",
+		"    if (Test-Up) { Open-Browser; exit 0 }",
+		"  }",
+		"  Write-Host ('✖ lite-ide 服务未在 30 秒内就绪，请查看日志: ' + $log)",
+		"  exit 1",
+		"}",
+		"",
+		"# 未安装服务 → 在本隐藏窗口中前台运行（记录 PID，server stop 可停止）",
+		`$PID | Out-File -Encoding ascii $pidFile`,
+		sets,
+		`Set-Location ${psQuote(cwd)}`,
+		"# 后台轮询，就绪后打开浏览器（与前台 node 并行）",
+		"$job = Start-Job -ScriptBlock { param($u)",
+		"  $h = $u + '/api/health'",
+		"  for ($i = 0; $i -lt 120; $i++) {",
+		"    Start-Sleep -Milliseconds 250",
+		"    try { if ((Invoke-WebRequest -Uri $h -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200) { Start-Process $u | Out-Null; break } } catch {}",
+		"  }",
+		"} -ArgumentList $url",
+		`& ${psQuote(node)} ${psQuote(SERVER_ENTRY)} *>> $log`,
+		"Remove-Item $pidFile -ErrorAction SilentlyContinue",
+		"",
+	].join("\r\n");
+}
+
+
+/**
+ * Build the tiny VBS launcher the desktop .lnk invokes. Its purpose is purely to
+ * start the .ps1 *without* creating any console host: wscript.exe has no console,
+ * and WScript.Shell.Run(…, 0, False) launches the child hidden and returns at once
+ * (0 = hidden window, False = don't wait). Result: double-clicking the icon never
+ * flashes a black box and no leftover console appears in the taskbar.
+ */
+function buildWinShortcutVbs(ps1Path) {
+	const cmd = `${winPowershell()} -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "${ps1Path}"`;
+	// VBScript 字符串没有 \" 转义（也没有 \uXXXX），内嵌引号必须写成 ""；
+	// 不能用 JSON.stringify —— 它输出 \" 会在 VBScript 里提前结束字符串（语句未结束 800A0401），
+	// 且会把非 ASCII 路径转成 \uXXXX 字面量（wscript 不识别，中文用户名直接变成乱码路径）。
+	const vbsCmd = cmd.replace(/"/g, '""');
+	return [
+		"Option Explicit",
+		"Dim sh, cmd",
+		"Set sh = CreateObject(\"WScript.Shell\")",
+		`cmd = "${vbsCmd}"`,
+		"sh.Run cmd, 0, False",
+		"Set sh = Nothing",
+		"",
+	].join("\r\n");
+}
+
+/**
+ * Create the Windows desktop .lnk via WScript.Shell COM (correct Desktop path
+ * even with OneDrive redirection). Target is powershell.exe with
+ * -WindowStyle Hidden so nothing flashes on double-click.
+ */
+function installWinShortcut(opts) {
+	const { name, port, cwd, dataDir } = serviceOptions(opts);
+	const env = serviceEnv(port, cwd, dataDir);
+	const url = `http://localhost:${port}`;
+	const ps1Path = winShortcutPs1Path(name);
+	const ps1 = buildWinShortcutPs1(
+		env,
+		cwd,
+		name,
+		url,
+		winLogPath(),
+		winPidFilePath(name),
+	);
+	if (opts.print) {
+		console.log(`# ${ps1Path}\n${ps1}`);
+		return;
+	}
+	mkdirSync(dirname(ps1Path), { recursive: true });
+	writeFileSync(ps1Path, "\uFEFF" + ps1, "utf8"); // PS 5.1 需要 BOM
+	// wscript host + VBS launcher: no console window / taskbar black box on double-click.
+	const vbsPath = winShortcutVbsPath(name);
+	writeFileSync(vbsPath, "\uFEFF" + buildWinShortcutVbs(ps1Path), "utf16le"); // wscript 只认 UTF-16/ANSI，UTF-8 BOM 会报“无效字符”，中文路径用 utf16le + BOM
+	// 把品牌图标准备好：复制到用户目录（.lnk 图标指向稳定路径）
+	if (existsSync(APP_ICO_SOURCE)) {
+		copyFileSync(APP_ICO_SOURCE, winIcoPath());
+	} else {
+		console.log(`⚠ 未找到品牌图标 ${APP_ICO_SOURCE}，快捷方式将使用默认图标`);
+	}
+	const powershell = winPowershell();
+	const ps = [
+		"$ErrorActionPreference = 'Stop'",
+		"$ws = New-Object -ComObject WScript.Shell",
+		"$desktop = [Environment]::GetFolderPath('Desktop')",
+		`$lnk = $ws.CreateShortcut((Join-Path $desktop ${psQuote(SHORTCUT_LNK_NAME)}))`,
+		`$lnk.TargetPath = ${psQuote(winWscript())}`,
+		`$lnk.Arguments = ${psQuote(vbsPath)}`,
+		`$lnk.WorkingDirectory = ${psQuote(cwd)}`,
+		"$lnk.Description = 'lite-ide — 双击启动服务并打开浏览器'",
+		`$lnk.IconLocation = ${psQuote(winIcoPath())} + ',0'`,
+		"$lnk.Save()",
+		`Write-Output (Join-Path $desktop ${psQuote(SHORTCUT_LNK_NAME)})`,
+	].join("\r\n");
+	const res = spawnSync(
+		powershell,
+		[
+			"-NoProfile",
+			"-NonInteractive",
+			"-ExecutionPolicy",
+			"Bypass",
+			"-Command",
+			ps,
+		],
+		{ encoding: "utf8" },
+	);
+	if (res.status !== 0) {
+		fail(`创建桌面快捷方式失败: ${(res.stderr || res.stdout || "").trim()}`);
+	}
+	const lnk = (res.stdout ?? "").trim();
+	console.log(`✅ 已创建桌面快捷方式: ${lnk}`);
+	console.log(`   双击 : 服务未运行则启动（隐藏窗口，无黑窗），就绪后自动打开浏览器`);
+	console.log(`   停止 : lite-ide server stop（快捷方式启动的实例也会一并停止）`);
+	console.log(`   端口 : ${port}`);
+	console.log(`   目录 : ${cwd}`);
+}
+
+/** macOS: double-clickable .command launcher (the .lnk equivalent). */
+function buildMacShortcut(label, plist, url, env) {
+	const exports = Object.entries(env)
+		.map(([k, v]) => `export ${k}=${shQuote(v)}`)
+		.join("\n");
+	const node = realNode();
+	return `#!/bin/bash
+# lite-ide 启动器 — generated by: lite-ide server shortcut
+# 双击运行：确保服务在运行，然后打开浏览器。
+#   · 已安装 launchd 服务（登录自启）→ kickstart，图标主要用于「启动 + 打开」
+#   · 未安装服务 → 在本终端前台运行（关闭窗口即停止）
+LABEL=${shQuote(label)}
+PLIST=${shQuote(plist)}
+URL=${shQuote(url)}
+LOG=/tmp/lite-ide-shortcut.log
+NODE=${shQuote(node)}
+ENTRY=${shQuote(SERVER_ENTRY)}
+${exports}
+
+if launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then
+  launchctl kickstart "gui/$(id -u)/$LABEL"
+elif [ -f "$PLIST" ]; then
+  launchctl bootstrap "gui/$(id -u)" "$PLIST"
+else
+  # 未安装服务：在本终端前台运行服务器（关闭窗口即停止）
+  "$NODE" "$ENTRY" >>"$LOG" 2>&1 &
+  SERVER_PID=$!
+  trap 'kill "$SERVER_PID" 2>/dev/null' EXIT
+fi
+
+# 等服务就绪后打开浏览器（最多约 30 秒）
+for i in $(seq 1 120); do
+  curl -sf "$URL/api/health" >/dev/null 2>&1 && break
+  sleep 0.25
+done
+open "$URL"
+if [ -n "\${SERVER_PID:-}" ]; then wait "$SERVER_PID"; fi
+`;
+}
+
+function installMacShortcut(opts) {
+	const { name, port, cwd, dataDir } = serviceOptions(opts);
+	const url = `http://localhost:${port}`;
+	const script = buildMacShortcut(
+		serviceLabel(name),
+		launchAgentPlist(name),
+		url,
+		serviceEnv(port, cwd, dataDir),
+	);
+	const path = join(homedir(), "Desktop", SHORTCUT_MAC_NAME);
+	if (opts.print) {
+		console.log(`# ${path}\n${script}`);
+		return;
+	}
+	writeFileSync(path, script);
+	chmodSync(path, 0o755);
+	console.log(`✅ 已创建桌面启动器: ${path}`);
+	console.log(`   双击 : 确保服务运行并打开浏览器；未安装服务时在本终端前台运行`);
+	console.log(`   说明 : macOS 没有 Windows 式快捷方式，这是等价的 .command 启动器；`);
+	console.log(`          launchd 服务登录自启，图标主要用于快速「启动 + 打开浏览器」`);
+	console.log(`   端口 : ${port}`);
+	console.log(`   目录 : ${cwd}`);
+}
+
+/** Linux: launcher script run by the .desktop icon. */
+function buildLinuxStartScript(unitName, url) {
+	const log = join(homedir(), ".local", "share", "lite-ide", "lite-ide.log");
+	const node = realNode();
+	return `#!/bin/bash
+# lite-ide 启动器 — generated by: lite-ide server shortcut
+# 双击运行：确保服务在运行，然后打开浏览器。
+#   · systemd 单元已安装 → systemctl start（系统单元需要授权，失败则前台运行）
+#   · 未安装 → 在本进程前台运行（终端关闭即停止）
+LOG=${shQuote(log)}
+URL=${shQuote(url)}
+NODE=${shQuote(node)}
+ENTRY=${shQuote(SERVER_ENTRY)}
+UNIT=${shQuote(unitName)}.service
+
+if ! curl -sf "$URL/api/health" >/dev/null 2>&1; then
+  systemctl start "$UNIT" 2>/dev/null || true
+  if ! curl -sf "$URL/api/health" >/dev/null 2>&1; then
+    mkdir -p "$(dirname "$LOG")"
+    "$NODE" "$ENTRY" >>"$LOG" 2>&1 &
+    SERVER_PID=$!
+    trap 'kill "$SERVER_PID" 2>/dev/null' EXIT
+  fi
+fi
+
+for i in $(seq 1 120); do
+  curl -sf "$URL/api/health" >/dev/null 2>&1 && break
+  sleep 0.25
+done
+xdg-open "$URL" >/dev/null 2>&1 &
+if [ -n "\${SERVER_PID:-}" ]; then wait "$SERVER_PID"; fi
+`;
+}
+
+function installLinuxShortcut(opts) {
+	const { name, port, cwd, dataDir } = serviceOptions(opts);
+	const url = `http://localhost:${port}`;
+	const scriptDir = join(homedir(), ".local", "share", "lite-ide");
+	const scriptPath = join(scriptDir, `${name}-start.sh`);
+	const desktopPath = join(homedir(), "Desktop", SHORTCUT_LINUX_NAME);
+	const icoPath = join(scriptDir, APP_ICO_NAME); // 备用；优先 SVG
+	const svgPath = join(scriptDir, "lite-ide.svg");
+	const script = buildLinuxStartScript(name, url);
+	const desktopIcon = existsSync(APP_SVG_PACKAGE) ? svgPath : APP_ICO_NAME;
+	const desktop = `[Desktop Entry]
+Version=1.0
+Type=Application
+Name=lite-ide
+Comment=启动 lite-ide 服务并打开浏览器
+Exec=${shQuote(scriptPath)}
+Icon=${shQuote(desktopIcon)}
+Terminal=false
+Categories=Network;WebBrowser;
+`;
+	if (opts.print) {
+		console.log(`# ${scriptPath}\n${script}`);
+		console.log(`# ${desktopPath}\n${desktop}`);
+		return;
+	}
+	mkdirSync(scriptDir, { recursive: true });
+	// 品牌图标（缺失时跳过，桌面自动回退默认图标）
+	if (existsSync(APP_SVG_PACKAGE)) copyFileSync(APP_SVG_PACKAGE, svgPath);
+	else if (existsSync(APP_ICO_SOURCE)) copyFileSync(APP_ICO_SOURCE, icoPath);
+	writeFileSync(scriptPath, script);
+	chmodSync(scriptPath, 0o755);
+	writeFileSync(desktopPath, desktop);
+	chmodSync(desktopPath, 0o755);
+	// GNOME 需要标记可信才能双击运行
+	run("gio", ["set", desktopPath, "metadata::trusted", "true"], {
+		ignoreError: true,
+		silent: true,
+	});
+	console.log(`✅ 已创建桌面图标: ${desktopPath}`);
+	console.log(`   GNOME 若提示「不受信任的应用程序」，右键选择 Allow Launching`);
+	console.log(`   端口 : ${port}`);
+	console.log(`   目录 : ${cwd}`);
+}
+
+/** Remove desktop shortcut artifacts created by `server shortcut`. */
+function removeShortcut(name) {
+	if (isWin) {
+		for (const f of [winShortcutPs1Path(name), winShortcutVbsPath(name), winPidFilePath(name), winIcoPath()]) {
+			if (existsSync(f)) rmSync(f);
+		}
+		spawnSync(
+			winPowershell(),
+			[
+				"-NoProfile",
+				"-NonInteractive",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-Command",
+				`$d=[Environment]::GetFolderPath('Desktop');$p=Join-Path $d ${psQuote(SHORTCUT_LNK_NAME)};if(Test-Path $p){Remove-Item $p -Force}`,
+			],
+			{ stdio: "ignore" },
+		);
+	} else if (isMac) {
+		const p = join(homedir(), "Desktop", SHORTCUT_MAC_NAME);
+		if (existsSync(p)) rmSync(p);
+	} else if (isLinux) {
+		const p = join(homedir(), "Desktop", SHORTCUT_LINUX_NAME);
+		if (existsSync(p)) rmSync(p);
+		rmSync(join(homedir(), ".local", "share", "lite-ide"), {
+			recursive: true,
+			force: true,
+		});
+	}
+}
+
+/** Single-quote a string for embedding in a generated PowerShell script. */
+function psQuote(s) {
+	return "'" + s.replace(/'/g, "''") + "'";
+}
+
+/**
+ * Build the PowerShell launcher the scheduled task runs. Task Scheduler
+ * launches it with -WindowStyle Hidden, so the console window is created
+ * hidden (SW_HIDE) — no black cmd window stays open while the server runs,
+ * and there is nothing to accidentally close/kill. The script sets the env,
+ * cd's to the workspace, then runs node in the foreground with output
+ * appended to the log, so the task instance IS the powershell process and
+ * `schtasks /End` still stops the whole tree.
+ */
+function buildWinStartPs1(env, cwd, logPath) {
+	const sets = Object.entries(env)
+		.map(([k, v]) => `$env:${k} = ${psQuote(v)}`)
+		.join("\r\n");
+	return [
+		"# Generated by: lite-ide server install (rerun to change)",
+		"# Starts the server with a hidden console window (no black cmd box).",
+		sets,
+		`Set-Location ${psQuote(cwd)}`,
+		`& ${psQuote(NODE)} ${psQuote(SERVER_ENTRY)} *>> ${psQuote(logPath)}`,
+		"",
+	].join("\r\n");
+}
+
+/**
+ * Build the Task Scheduler XML for a user task: LogonTrigger (starts at logon,
+ * like a launchd agent — no admin needed), InteractiveToken, auto-restart on
+ * failure. The task runs the PowerShell launcher via
+ * powershell.exe -WindowStyle Hidden, so no console window ever appears.
+ */
+function buildWinTaskXml(ps1Path, cwd) {
+	const powershell = winPowershell();
+	return `<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>lite-ide — web chat for the pi coding agent (auto-start at logon)</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+    </LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>LeastPrivilege</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>false</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <IdleSettings>
+      <StopOnIdleEnd>false</StopOnIdleEnd>
+      <RestartOnIdle>false</RestartOnIdle>
+    </IdleSettings>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <WakeToRun>false</WakeToRun>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>7</Priority>
+    <RestartOnFailure>
+      <Interval>PT1M</Interval>
+      <Count>3</Count>
+    </RestartOnFailure>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>${esc(powershell)}</Command>
+      <Arguments>-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "${esc(ps1Path)}"</Arguments>
+      <WorkingDirectory>${esc(cwd)}</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+`;
+}
+
+function esc(s) {
+	return s
+		.replace(/&/g, "&amp;")
+		.replace(/</g, "&lt;")
+		.replace(/>/g, "&gt;")
+		.replace(/"/g, "&quot;");
+}
+
+/** Build the launchd plist XML. */
+function buildPlist(label, cwd, env) {
+	const entries = Object.entries(env)
+		.map(([k, v]) => `    <key>${esc(k)}</key>\n    <string>${esc(v)}</string>`)
+		.join("\n");
+	return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Generated by: lite-ide server install (do not edit by hand — rerun to change) -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>${esc(label)}</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>${esc(NODE)}</string>
+    <string>${esc(SERVER_ENTRY)}</string>
+  </array>
+
+  <key>RunAtLoad</key>
+  <true/>
+
+  <!-- Restart if it crashes -->
+  <key>KeepAlive</key>
+  <true/>
+
+  <key>WorkingDirectory</key>
+  <string>${esc(cwd)}</string>
+
+  <key>EnvironmentVariables</key>
+  <dict>
+${entries}
+  </dict>
+
+  <key>StandardOutPath</key>
+  <string>/tmp/lite-ide.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/lite-ide.err</string>
+</dict>
+</plist>
+`;
+}
+
+/** Build the systemd unit file. */
+function buildUnit(cwd, env) {
+	// systemd expands % specifiers even in quotes. Quote each whole assignment
+	// so a profile path containing spaces stays a single environment variable.
+	const literal = value => value.replaceAll("%", "%%");
+	if (/[\r\n]/.test(cwd)) fail("systemd 工作目录不能包含换行符");
+	const envLines = Object.entries(env)
+		.map(([k, v]) => `Environment=${JSON.stringify(literal(k + "=" + v))}`)
+		.join("\n");
+	return `# Generated by: lite-ide server install (do not edit by hand — rerun to change)
+[Unit]
+Description=lite-ide — web chat for the pi coding agent
+After=network.target
+
+[Service]
+Type=simple
+User=${process.env.SUDO_USER ?? userInfo().username}
+WorkingDirectory=${literal(cwd)}
+${envLines}
+ExecStart=${JSON.stringify(literal(NODE))} ${JSON.stringify(literal(SERVER_ENTRY))}
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+`;
+}
+
+/** If not root on Linux, re-exec the same server command through sudo. */
+function ensureRootForSystemctl(service = {}) {
+	if (typeof process.getuid === "function" && process.getuid() === 0) return;
+	// process.argv = [node, <bin>, "server", <action>, ...rest] — forward
+	// everything after "server" so flags like --port/--cwd survive.
+	const res = spawnSync(
+		"sudo",
+		[...Object.entries(service).map(([key, value]) => key + "=" + value),
+			NODE, fileURLToPath(import.meta.url), "server", ...process.argv.slice(3)],
+		{ stdio: "inherit" },
+	);
+	process.exit(res.status ?? 1);
+}
+
+/** Shared option normalization for install. */
+function serviceOptions(opts) {
+	const name = opts.name ?? "lite-ide";
+	const port = String(opts.port ?? process.env.PORT ?? "8787");
+	if (!/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
+		fail(`无效端口: ${port}`);
+	}
+	const cwd = resolve(opts.cwd ?? process.env.LITE_IDE_CWD ?? process.cwd());
+	if (!existsSync(cwd)) fail(`工作目录不存在: ${cwd}`);
+	let dataDir;
+	if (opts.dataDir) {
+		dataDir = resolve(opts.dataDir);
+	} else if (process.env.LITE_IDE_DATA_DIR) {
+		dataDir = resolve(process.env.LITE_IDE_DATA_DIR);
+	}
+	return { name, port, cwd, dataDir };
+}
+
+function serviceEnv(port, cwd, dataDir) {
+	const env = {
+		PORT: port,
+		LITE_IDE_CWD: cwd,
+	};
+	// Interactive Windows tasks inherit the user's PATH; only systemd/launchd
+	// run with a minimal environment that needs an explicit PATH.
+	if (!isWin) env.PATH = process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin";
+	// Same for the locale: launchd/systemd drop LANG/LC_ALL, and a C-locale
+	// shell garbles multibyte input in the terminal (UTF-8 continuation
+	// bytes 0x80–0x9F rendered as C1 control chars). Bake the installing
+	// shell's locale into the service env so spawned terminals are UTF-8.
+	if (!isWin && process.env.LANG) env.LANG = process.env.LANG;
+	if (!isWin && process.env.LC_ALL) env.LC_ALL = process.env.LC_ALL;
+	if (dataDir) env.LITE_IDE_DATA_DIR = dataDir;
+	if (process.env.LITE_IDE_PRESERVE_PATH === "1") env.LITE_IDE_PRESERVE_PATH = "1";
+	return env;
+}
+
+function installLaunchd(opts) {
+	const { name, port, cwd, dataDir } = serviceOptions(opts);
+	const label = serviceLabel(name);
+	const plist = launchAgentPlist(name);
+	const content = buildPlist(label, cwd, serviceEnv(port, cwd, dataDir));
+	if (opts.print) {
+		console.log(`# ${plist}\n${content}`);
+		return;
+	}
+	// Unload any existing instance (ignore "not loaded"), then (re)install.
+	run("launchctl", ["bootout", `gui/${uid()}/${label}`], {
+		ignoreError: true,
+		silent: true,
+	});
+	mkdirSync(dirname(plist), { recursive: true });
+	writeFileSync(plist, content);
+	run("launchctl", ["bootstrap", `gui/${uid()}`, plist]);
+	console.log(`✅ 已安装并启动 launchd 服务 ${label}`);
+	console.log(`   端口 : ${port}`);
+	console.log(`   目录 : ${cwd}`);
+	console.log(`   访问 : http://localhost:${port}`);
+	console.log(`   日志 : /tmp/lite-ide.log  /tmp/lite-ide.err`);
+	console.log(`   管理 : lite-ide server status|restart|stop|uninstall`);
+	console.log(`   提示 : lite-ide server shortcut 可在桌面创建「一键启动」图标`);
+}
+
+function installSystemd(opts) {
+	const { name, port, cwd, dataDir } = serviceOptions(opts);
+	const content = buildUnit(cwd, serviceEnv(port, cwd, dataDir));
+	const unitPath = systemdUnitPath(name);
+	if (opts.print) {
+		console.log(`# ${unitPath}\n${content}`);
+		return;
+	}
+	// sudo normally drops LITE_IDE_* and PORT. Forward only the install paths and
+	// port, never the caller's full environment.
+	ensureRootForSystemctl({
+		PORT: port, LITE_IDE_CWD: cwd,
+		...(dataDir ? { LITE_IDE_DATA_DIR: dataDir } : {}),
+		...(process.env.LITE_IDE_PRESERVE_PATH === "1" ? { LITE_IDE_PRESERVE_PATH: "1" } : {}),
+	});
+	writeFileSync(unitPath, content);
+	run("systemctl", ["daemon-reload"]);
+	run("systemctl", ["enable", "--now", `${name}.service`]);
+	console.log(`✅ 已安装并启动 systemd 服务 ${name}.service`);
+	console.log(`   端口 : ${port}`);
+	console.log(`   目录 : ${cwd}`);
+	console.log(`   访问 : http://localhost:${port}`);
+	console.log(`   日志 : journalctl -u ${name}.service -f`);
+	console.log(`   管理 : lite-ide server status|restart|stop|uninstall`);
+	console.log(`   提示 : lite-ide server shortcut 可在桌面创建「一键启动」图标`);
+}
+
+function uninstallLaunchd(opts) {
+	const name = opts.name ?? "lite-ide";
+	const label = serviceLabel(name);
+	const plist = launchAgentPlist(name);
+	run("launchctl", ["bootout", `gui/${uid()}/${label}`], {
+		ignoreError: true,
+		silent: true,
+	});
+	if (existsSync(plist)) rmSync(plist);
+	removeShortcut(name);
+	console.log(`🗑  已卸载 ${label}（plist 已删除，不再开机自启）`);
+	console.log(`🗑  已移除桌面快捷方式`);
+}
+
+function uninstallSystemd(opts) {
+	const name = opts.name ?? "lite-ide";
+	ensureRootForSystemctl();
+	run("systemctl", ["disable", "--now", `${name}.service`], {
+		ignoreError: true,
+	});
+	const unitPath = systemdUnitPath(name);
+	if (existsSync(unitPath)) rmSync(unitPath);
+	run("systemctl", ["daemon-reload"]);
+	removeShortcut(name);
+	console.log(`🗑  已卸载 ${name}.service（不再开机自启）`);
+	console.log(`🗑  已移除桌面快捷方式`);
+}
+
+function installWindows(opts) {
+	const { name, port, cwd, dataDir } = serviceOptions(opts);
+	const env = serviceEnv(port, cwd, dataDir);
+	const ps1Path = winPs1Path(name);
+	const xmlPath = winTaskXmlPath(name);
+	const ps1 = buildWinStartPs1(env, cwd, winLogPath());
+	const xml = buildWinTaskXml(ps1Path, cwd);
+	if (opts.print) {
+		console.log(`# ${ps1Path}\n${ps1}`);
+		console.log(`# ${xmlPath}\n${xml}`);
+		return;
+	}
+	mkdirSync(dirname(ps1Path), { recursive: true });
+	// UTF-8 with BOM: Windows PowerShell 5.1 misreads BOM-less UTF-8 as ANSI.
+	writeFileSync(ps1Path, "\uFEFF" + ps1, "utf8");
+	// Remove the old-style .cmd wrapper from previous installs.
+	if (existsSync(winCmdPath(name))) rmSync(winCmdPath(name));
+	// schtasks /Create /XML requires a UTF-16 file (with BOM).
+	writeFileSync(xmlPath, "\uFEFF" + xml, "utf16le");
+	if (winTaskExists(name)) {
+		run("schtasks", ["/Delete", "/TN", name, "/F"], {
+			ignoreError: true,
+			silent: true,
+		});
+	}
+	run("schtasks", ["/Create", "/TN", name, "/XML", xmlPath, "/F"]);
+	run("schtasks", ["/Run", "/TN", name], { ignoreError: true });
+	console.log(`✅ 已安装并启动计划任务 ${name}（隐藏窗口运行，无黑窗）`);
+	console.log(`   端口 : ${port}`);
+	console.log(`   目录 : ${cwd}`);
+	console.log(`   访问 : http://localhost:${port}`);
+	console.log(`   日志 : ${winLogPath()}`);
+	console.log(
+		`   说明 : 登录后自启（与 launchd 用户代理一致）；stop 停止，uninstall 移除`,
+	);
+	console.log(`   管理 : lite-ide server status|restart|stop|uninstall`);
+	console.log(`   提示 : lite-ide server shortcut 可在桌面创建「一键启动」图标`);
+}
+
+function uninstallWindows(opts) {
+	const name = opts.name ?? "lite-ide";
+	if (winTaskExists(name)) {
+		run("schtasks", ["/Delete", "/TN", name, "/F"], { ignoreError: true });
+	}
+	for (const f of [winCmdPath(name), winPs1Path(name), winTaskXmlPath(name)]) {
+		if (existsSync(f)) rmSync(f);
+	}
+	// 快捷方式启动的隐藏实例
+	const pid = winReadPid(name);
+	if (pid && pidAlive(pid)) {
+		run("taskkill", ["/PID", String(pid), "/T", "/F"], {
+			ignoreError: true,
+			silent: true,
+		});
+	}
+	removeShortcut(name);
+	console.log(`🗑  已卸载 ${name}（计划任务已删除，不再自启）`);
+	console.log(`🗑  已移除桌面快捷方式`);
+}
+
+// ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// Local control socket (status / quiesce / unquiesce). The server listens on
+// a mode-0600 Unix socket (POSIX) or a named pipe (Windows) under its data
+// dir; same path rules as server/control-socket.ts so the CLI and server
+// always agree without sharing code.
+// ---------------------------------------------------------------------------
+
+/** Resolve the control socket path for the given options. */
+function controlPath(opts) {
+	const dir = opts.dataDir
+		? resolve(opts.dataDir)
+		: process.env.LITE_IDE_DATA_DIR
+			? resolve(process.env.LITE_IDE_DATA_DIR)
+			: join(homedir(), ".lite-ide");
+	return isWin
+		? `\\\\.\\pipe\\lite-ide-${String(opts.port ?? process.env.PORT ?? "8787")}`
+		: join(dir, "lite-ide.sock");
+}
+
+/** Send one control command to a RUNNING server; resolves null if unreachable. */
+function controlCommand(opts, cmd) {
+	const path = controlPath(opts);
+	return new Promise((resolvePromise) => {
+		const sock = createConnection(path);
+		let done = false;
+		const finish = (v) => {
+			if (done) return;
+			done = true;
+			clearTimeout(timer);
+			sock.destroy();
+			resolvePromise(v);
+		};
+		const timer = setTimeout(() => finish(null), 3000);
+		let buf = "";
+		sock.on("connect", () => sock.write(JSON.stringify({ cmd }) + "\n"));
+		sock.on("data", (chunk) => {
+			buf += chunk.toString("utf8");
+			const nl = buf.indexOf("\n");
+			if (nl >= 0) {
+				try {
+					finish(JSON.parse(buf.slice(0, nl)));
+				} catch {
+					finish(null);
+				}
+			}
+		});
+		sock.on("error", () => finish(null));
+		sock.on("close", () => finish(null));
+	});
+}
+
+/** Append the live server status (via the control socket) to `server status`. */
+async function printLiveStatus(opts) {
+	const st = await controlCommand(opts, "status");
+	if (!st || !st.ok) {
+		console.log("   (服务器未运行或控制通道不可达 — 启动后可查 server status 实时信息)");
+		return;
+	}
+	console.log("   --- 实时状态 (control socket) ---");
+	console.log(`   版本 : ${st.version} · PID ${st.pid}`);
+	console.log(`   目录 : ${st.cwd}`);
+	console.log(
+		`   排空 : ${st.quiesced ? `是（自 ${new Date(st.quiescedSince).toLocaleString()}）` : "否"}`,
+	);
+	console.log(
+		`   连接 : ${st.connectedClients} 个浏览器 · ${st.activeConversations} 个运行中对话 · ${st.pendingMessages} 条排队消息`,
+	);
+}
+
+/** `server quiesce|unquiesce` — toggle the admission gate on a RUNNING server. */
+async function setQuiesce(opts, on) {
+	const st = await controlCommand(opts, on ? "quiesce" : "unquiesce");
+	if (!st || !st.ok) {
+		fail(`服务器未运行或控制通道不可达（${controlPath(opts)}）`);
+	}
+	console.log(
+		on
+			? "⏸  已进入排空模式（quiesce）：拒绝新的对话/消息/编辑，存量运行继续跑完。\n" +
+				"    跑完后用 lite-ide server unquiesce 恢复。"
+			: "▶  已解除排空模式（unquiesce）：恢复接收新的对话/消息/编辑。",
+	);
+}
+
+function controlService(action, opts) {
+	const name = opts.name ?? "lite-ide";
+
+	if (isMac) {
+		const label = serviceLabel(name);
+		const target = `gui/${uid()}/${label}`;
+		const loaded = () =>
+			spawnSync("launchctl", ["print", target], { stdio: "ignore" }).status ===
+			0;
+
+		if (action === "status") {
+			if (loaded()) {
+				const res = spawnSync("launchctl", ["print", target], {
+					encoding: "utf8",
+				});
+				const state = (res.stdout.match(/state = (\w+)/) ?? [])[1] ?? "loaded";
+				console.log(`${label}: ${state}（已加载，开机自启中）`);
+			} else {
+				console.log(`${label}: 未安装（运行 lite-ide server install 安装）`);
+			}
+			return;
+		}
+
+		if (action === "start") {
+			if (loaded()) {
+				run("launchctl", ["kickstart", target]);
+			} else {
+				const plist = launchAgentPlist(name);
+				if (!existsSync(plist)) {
+					fail(`找不到 ${plist}，请先运行 lite-ide server install`);
+				}
+				run("launchctl", ["bootstrap", `gui/${uid()}`, plist]);
+			}
+			console.log(`✅ 已启动 ${label}`);
+			return;
+		}
+
+		if (action === "restart") {
+			if (!loaded()) fail(`${label} 未加载，请先 lite-ide server start`);
+			run("launchctl", ["kickstart", "-k", target]);
+			console.log(`✅ 已重启 ${label}`);
+			return;
+		}
+
+		if (action === "stop") {
+			run("launchctl", ["bootout", target], {
+				ignoreError: true,
+				silent: true,
+			});
+			console.log(`⏹  已停止 ${label}（已卸载，不再开机自启；start 恢复）`);
+			return;
+		}
+
+		fail(`未知操作: ${action}`);
+	}
+
+	if (isLinux) {
+		ensureRootForSystemctl();
+		if (action === "status") {
+			run("systemctl", ["status", `${name}.service`, "--no-pager"]);
+			return;
+		}
+		run("systemctl", [action, `${name}.service`]);
+		console.log(`✅ ${action} ${name}.service`);
+		return;
+	}
+
+	if (isWin) {
+		const exists = winTaskExists(name);
+
+		if (action === "status") {
+			const pid = winReadPid(name);
+			const instAlive = pid && pidAlive(pid);
+			if (!exists) {
+				console.log(`${name}: 未安装（运行 lite-ide server install 安装）`);
+				if (instAlive) console.log(`   快捷方式实例 : 运行中 (PID ${pid})`);
+				return;
+			}
+			// Get-ScheduledTask outputs English state enums — locale-independent,
+			// unlike `schtasks /Query` tables on localized Windows.
+			const ps = spawnSync(
+				"powershell.exe",
+				[
+					"-NoProfile",
+					"-NonInteractive",
+					"-Command",
+					"$t=Get-ScheduledTask -TaskName '" +
+						name +
+						"' -ErrorAction SilentlyContinue;" +
+						"if(!$t){'NOT_INSTALLED';exit}" +
+						"$i=$t|Get-ScheduledTaskInfo;" +
+						"'State: '+$t.State;" +
+						"'LastRunTime: '+$i.LastRunTime;" +
+						"'LastTaskResult: '+$i.LastTaskResult",
+				],
+				{ encoding: "utf8" },
+			);
+			if (ps.status !== 0 || (ps.stdout ?? "").includes("NOT_INSTALLED")) {
+				console.log(`${name}: 未安装（运行 lite-ide server install 安装）`);
+				return;
+			}
+			console.log(`${name}: 计划任务\n${(ps.stdout ?? "").trim()}`);
+			if (pid) {
+				if (instAlive) console.log(`   快捷方式实例 : 运行中 (PID ${pid})`);
+				else console.log(`   快捷方式实例 : 已退出 (PID ${pid})`);
+			}
+			return;
+		}
+
+		if (action === "start") {
+			if (!exists) fail(`${name} 不存在，请先运行 lite-ide server install`);
+			run("schtasks", ["/Run", "/TN", name]);
+			console.log(`✅ 已启动 ${name}`);
+			return;
+		}
+
+		if (action === "restart") {
+			if (!exists) fail(`${name} 不存在，请先运行 lite-ide server install`);
+			run("schtasks", ["/End", "/TN", name], {
+				ignoreError: true,
+				silent: true,
+			});
+			run("schtasks", ["/Run", "/TN", name]);
+			console.log(`✅ 已重启 ${name}`);
+			return;
+		}
+
+		if (action === "stop") {
+			run("schtasks", ["/End", "/TN", name], {
+				ignoreError: true,
+				silent: true,
+			});
+			const pid = winReadPid(name);
+			if (pid) {
+				if (pidAlive(pid)) {
+					run("taskkill", ["/PID", String(pid), "/T", "/F"], {
+						ignoreError: true,
+						silent: true,
+					});
+					console.log(`⏹  已停止快捷方式实例 (PID ${pid})`);
+				}
+				rmSync(winPidFilePath(name), { force: true });
+			}
+			console.log(`⏹  已停止 ${name}（自启保留；uninstall 移除）`);
+			return;
+		}
+
+		fail(`未知操作: ${action}`);
+	}
+
+	fail(
+		`不支持的系统服务平台: ${process.platform}（仅 macOS / Linux / Windows）`,
+	);
+}
+
+// ---------------------------------------------------------------------------
+// 界面插件管理（<dataDir>/plugins/，从 GitHub 安装）
+// ---------------------------------------------------------------------------
+
+/** 合法插件 id（同 server/plugins.ts 的 ID_RE）。 */
+async function serverCmd(argv) {
+	const { opts, positionals } = parseFlags(argv);
+	if (opts.help) {
+		console.log(HELP);
+		return;
+	}
+	if (positionals.length === 0) {
+		console.log(HELP);
+		console.log("--- 当前服务状态 ---");
+		controlService("status", opts);
+		return;
+	}
+	const action = positionals[0];
+	if (positionals.length > 1)
+		fail(`多余的参数: ${positionals.slice(1).join(" ")}`);
+	switch (action) {
+		case "shortcut": {
+			if (isWin) {
+				installWinShortcut(opts);
+			} else if (isMac) {
+				installMacShortcut(opts);
+			} else if (isLinux) {
+				installLinuxShortcut(opts);
+			} else {
+				fail(`不支持的系统服务平台: ${process.platform}`);
+			}
+			break;
+		}
+		case "install": {
+			if (isMac) {
+				installLaunchd(opts);
+			} else if (isLinux) {
+				installSystemd(opts);
+			} else if (isWin) {
+				installWindows(opts);
+			} else {
+				fail(`不支持的系统服务平台: ${process.platform}`);
+			}
+			break;
+		}
+		case "uninstall": {
+			if (isMac) {
+				uninstallLaunchd(opts);
+			} else if (isLinux) {
+				uninstallSystemd(opts);
+			} else if (isWin) {
+				uninstallWindows(opts);
+			} else {
+				fail(`不支持的系统服务平台: ${process.platform}`);
+			}
+			break;
+		}
+		case "start":
+		case "stop":
+		case "restart":
+			controlService(action, opts);
+			break;
+		case "status":
+			controlService("status", opts);
+			await printLiveStatus(opts);
+			break;
+		case "quiesce":
+			await setQuiesce(opts, true);
+			break;
+		case "unquiesce":
+			await setQuiesce(opts, false);
+			break;
+		default:
+			fail(
+				`未知操作: ${action}（install / shortcut / uninstall / start / stop / restart / status / quiesce / unquiesce）`,
+			);
+	}
+}
+
+async function main() {
+	checkNodeVersion();
+	const argv = process.argv.slice(2);
+	if (argv.length === 0) {
+		await startForeground({});
+		return;
+	}
+	const first = argv[0];
+	if (first === "--version" || first === "-v") {
+		console.log(pkg.version);
+		return;
+	}
+	if (first === "--help" || first === "-h") {
+		console.log(HELP);
+		return;
+	}
+	if (first === "server") {
+		await serverCmd(argv.slice(1));
+		return;
+	}
+	// One-shot server with optional --port/--cwd/--data-dir overrides.
+	const { opts, positionals } = parseFlags(argv);
+	if (opts.help) {
+		console.log(HELP);
+		return;
+	}
+	if (positionals.length > 0)
+		fail(`未知命令: ${positionals[0]}（--help 查看用法）`);
+	await startForeground(opts);
+}
+
+main().catch((err) => {
+	console.error(`✖ ${err instanceof Error ? err.message : String(err)}`);
+	process.exit(1);
+});

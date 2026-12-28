@@ -1,0 +1,42 @@
+/**
+ * Wire protocol types for the web frontend.
+ *
+ * ⚠️ 本文件不再手工维护协议类型：`export type *` 直接再导出唯一事实源
+ * server/protocol.ts（纯类型，构建时整体擦除，不共享任何运行时代码）。
+ * 协议改动只需改 server/protocol.ts，双端永远同步。
+ * 之前的手工镜像已废弃——新增消息漏同步导致前端静默丢消息的坑从此不存在。
+ *
+ * 只放**前端本地**的类型（不属于 wire 协议的 UI 数据结构）在下方。
+ */
+export type * from "../../server/protocol";
+export type * from "../../server/scm-review-types";
+
+// 本地类型引用到的协议类型（export type * 不会把名字带进本地作用域）
+import type { FileEntry, ServerMessage } from "../../server/protocol";
+export type { FileEntry };
+
+// ---------------------------------------------------------------------------
+// 前端本地类型（server 不发送/接收这些结构本身，或仅作为消息字段的一部分）
+// ---------------------------------------------------------------------------
+
+export type FileListing = Omit<Extract<ServerMessage, { type: "files" }>, "type" | "cwd">;
+
+/** Content of a workspace file fetched for the preview panel. */
+export type FileContent = Extract<ServerMessage, { type: "file_content" }>;
+
+export interface SqlitePreviewResponse {
+	requestId: string;
+	cwd: string;
+	path: string;
+	data?: import("../../server/protocol").SqlitePreviewData;
+	error?: string;
+}
+
+export interface LinkPreview {
+	url: string;
+	title?: string;
+	description?: string;
+	image?: string;
+	imageData?: string;
+	siteName?: string;
+}

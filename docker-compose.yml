@@ -1,0 +1,27 @@
+# One-command deploy: `docker compose up -d`
+# Auto-restarts on boot when the Docker daemon starts (restart: unless-stopped).
+services:
+  lite-ide:
+    build: .
+    image: lite-ide:latest
+    ports:
+      # Reachable from this machine only. Before exposing to a network,
+      # set LITE_IDE_TOKEN and LITE_IDE_ALLOW_HOSTS.
+      - "127.0.0.1:8787:8787"
+    environment:
+      PORT: "8787"
+      LITE_IDE_DATA_DIR: /data/lite-ide
+      LITE_IDE_CWD: /workspace
+      # Bind all interfaces inside the container so port publishing works.
+      LITE_IDE_HOST: "0.0.0.0"
+      # Keep loopback Host allowlist against DNS rebinding; add custom hostnames as needed.
+      LITE_IDE_ALLOW_HOSTS: "localhost,127.0.0.1"
+      # LITE_IDE_TOKEN: "change-me"
+    volumes:
+      - lite-ide-data:/data
+      # Mount the project directory to edit (LITE_IDE_CWD=/workspace):
+      # - /host/path/to/project:/workspace
+    restart: unless-stopped
+
+volumes:
+  lite-ide-data:
