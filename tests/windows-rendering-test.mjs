@@ -77,8 +77,11 @@ try {
 		assert(overflow <= 1, `Desktop horizontal overflow at scale ${scale}: ${overflow}`);
 
 		if (process.platform === "darwin") {
-			const triggerBox = await page.locator(".compact-workspace-trigger").boundingBox();
-			assert(triggerBox && triggerBox.x >= 80, `macOS traffic-light clearance failed: x=${triggerBox?.x}`);
+			const clearanceTarget = innerWidth >= 1180
+				? page.locator(".compact-workspace-trigger")
+				: page.locator(".ide-topbar .project-panel-toggle");
+			const box = await clearanceTarget.boundingBox();
+			assert(box && box.x >= 80, `macOS traffic-light clearance failed (innerWidth=${innerWidth}): x=${box?.x}`);
 		}
 
 		for (const theme of ["warm", "graphite"]) {
