@@ -52,7 +52,6 @@ try {
 
 		await page.locator(".ide-workbench-root").waitFor();
 		await page.locator(".ide-shell").waitFor();
-		await page.locator(".panel-files .file-name", { hasText: "app.ts" }).waitFor();
 
 		const hasDesktopClass = await page.evaluate(() => document.documentElement.classList.contains("lite-desktop"));
 		assert.equal(hasDesktopClass, true, "Desktop window must set lite-desktop class");
@@ -60,7 +59,14 @@ try {
 		const title = await page.title();
 		assert.equal(title, "Lite IDE");
 
-		await page.locator(".panel-files .file-name", { hasText: "app.ts" }).click();
+		// On narrow virtual displays (e.g. 1024x768 Windows CI runners), the left sidebar starts collapsed in overlay mode.
+		const fileRow = page.locator(".panel-files .file-name", { hasText: "app.ts" });
+		if (!(await fileRow.isVisible().catch(() => false))) {
+			const toggle = page.locator(".ide-topbar .project-panel-toggle");
+			if (await toggle.isVisible().catch(() => false)) await toggle.click();
+		}
+		await fileRow.waitFor();
+		await fileRow.click();
 		await page.locator(".cm-editor").waitFor();
 		await page.locator(".snowy-terminal-pane .xterm-screen").waitFor();
 
