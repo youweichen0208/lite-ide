@@ -100,8 +100,12 @@ interface FilePreviewProps {
 	onShowReferences?: (state: ReferencesState) => void;
 	onOutlineChange?: (outline: { symbols: LanguageSymbol[]; loading: boolean; fileName?: string; visible: boolean }) => void;
 	revealRequest?: { key: string; line: number; col?: number; seq: number } | null;
-	/** Optional portal target in the unified IDE TopBar so file controls share one 44px row. */
+	/** Optional portal target in the Editor card header so file actions share one 38px row. */
 	headerHost?: HTMLElement | null;
+	/** When portaling into the multi-tab Editor card header, render only file actions & status. */
+	actionsOnly?: boolean;
+	/** Notify parent when the active file's dirty state changes so the tab strip can show an unsaved dot. */
+	onDirtyChange?: (dirty: boolean) => void;
 	canNavBack?: boolean;
 	canNavForward?: boolean;
 	onNavBack?: () => void;
@@ -256,6 +260,8 @@ function ExternalCodePreview({
 	onOutlineChange,
 	revealRequest,
 	headerHost,
+	actionsOnly = false,
+	onDirtyChange,
 	canNavBack,
 	canNavForward,
 	onNavBack,
@@ -351,26 +357,33 @@ function ExternalCodePreview({
 	const isMacNav = /Mac|iPhone|iPad/.test(navigator.platform);
 	const backTip = `${t("codeNavBack")} (${isMacNav ? "⌃⌘←" : "Ctrl+Alt+←"})`;
 	const forwardTip = `${t("codeNavForward")} (${isMacNav ? "⌃⌘→" : "Ctrl+Alt+→"})`;
+	const useActionsOnly = !!(headerHost && actionsOnly);
 	const externalHeader = (
-		<div className={`fp-title-row${headerHost ? " fp-title-row-inline" : ""}`}>
-			<div className="fp-nav-group" role="group" aria-label={t("codeNavHistory")}>
-				<button type="button" className="fp-nav-btn code-nav-back" disabled={!canNavBack} title={backTip} aria-label={t("codeNavBack")} onClick={onNavBack}>
-					<FiArrowLeft aria-hidden="true" />
-				</button>
-				<button type="button" className="fp-nav-btn code-nav-forward" disabled={!canNavForward} title={forwardTip} aria-label={t("codeNavForward")} onClick={onNavForward}>
-					<FiArrowRight aria-hidden="true" />
-				</button>
-			</div>
-			<span className="fp-file-path" title={displayPath}>
-				<span className="fp-file-name">{displayPath}</span>
-			</span>
-			<span className="fp-readonly-badge">
+		<div className={`fp-title-row${headerHost ? " fp-title-row-inline" : ""}${useActionsOnly ? " winc-actions-only" : ""}`}>
+			{!useActionsOnly && (
+				<>
+					<div className="fp-nav-group" role="group" aria-label={t("codeNavHistory")}>
+						<button type="button" className="fp-nav-btn code-nav-back" disabled={!canNavBack} title={backTip} aria-label={t("codeNavBack")} onClick={onNavBack}>
+							<FiArrowLeft aria-hidden="true" />
+						</button>
+						<button type="button" className="fp-nav-btn code-nav-forward" disabled={!canNavForward} title={forwardTip} aria-label={t("codeNavForward")} onClick={onNavForward}>
+							<FiArrowRight aria-hidden="true" />
+						</button>
+					</div>
+					<span className="fp-file-path" title={displayPath}>
+						<span className="fp-file-name">{displayPath}</span>
+					</span>
+				</>
+			)}
+			<span className="fp-readonly-badge" title={displayPath}>
 				<FiLock aria-hidden="true" />
 				{t("codeExternalReadOnly")}
 			</span>
-			<button type="button" className="fp-nav-btn fp-close-btn" aria-label={t("close")} title={t("close")} onClick={onClose}>
-				<FiX aria-hidden="true" />
-			</button>
+			{!useActionsOnly && (
+				<button type="button" className="fp-nav-btn fp-close-btn" aria-label={t("close")} title={t("close")} onClick={onClose}>
+					<FiX aria-hidden="true" />
+				</button>
+			)}
 		</div>
 	);
 
@@ -449,6 +462,8 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 	onOutlineChange,
 	revealRequest,
 	headerHost,
+	actionsOnly = false,
+	onDirtyChange,
 	canNavBack,
 	canNavForward,
 	onNavBack,
@@ -512,6 +527,10 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 	}, [document, guard, contextReader, contextSaver]);
 	useLayoutEffect(() => { onContextChange?.(document.context); }, [document, eligible, dirty, onContextChange]);
 	useLayoutEffect(() => () => onContextChange?.(null), [onContextChange]);
+	useEffect(() => {
+		onDirtyChange?.(dirty);
+	}, [dirty, onDirtyChange]);
+	useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 	useEffect(() => {
 		if (scmChanged !== undefined) {
 			setGitChanged(scmChanged);
@@ -948,6 +967,7 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 		);
 
 	const useTopbarHeader = !!(headerHost && codeWorkspace && !dialog);
+	const useActionsOnly = useTopbarHeader && actionsOnly;
 	const showNavHistory = !!(canNavBack || canNavForward);
 	const relativeDirs = location.relativePath.split("/").slice(0, -1);
 	const showSaveStatus = canEdit && (status === "saving" || status === "failed" || (dirty && !useTopbarHeader));
@@ -956,8 +976,8 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 	const backTip = `${t("codeNavBack")} (${isMacNav ? "⌃⌘←" : "Ctrl+Alt+←"})`;
 	const forwardTip = `${t("codeNavForward")} (${isMacNav ? "⌃⌘→" : "Ctrl+Alt+→"})`;
 	const titleRow = (
-		<div className={`fp-title-row${useTopbarHeader ? " fp-title-row-inline" : ""}`}>
-			{!dialog && (codeWorkspace ? (showNavHistory && (
+		<div className={`fp-title-row${useTopbarHeader ? " fp-title-row-inline" : ""}${useActionsOnly ? " winc-actions-only" : ""}`}>
+			{!useActionsOnly && !dialog && (codeWorkspace ? (showNavHistory && (
 				<div className="fp-nav-group" role="group" aria-label={t("codeNavHistory")}>
 					<button type="button" className="fp-nav-btn code-nav-back" disabled={!canNavBack} title={backTip} aria-label={t("codeNavBack")} onClick={onNavBack}>
 						<FiArrowLeft aria-hidden="true" />
@@ -975,23 +995,25 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 				{canEdit && <span className={`fp-header-status wiki-save-status ${status === "failed" ? "failed" : dirty ? "saving" : status}`}
 					role="status" title={saveLabel} aria-label={saveLabel}><i aria-hidden="true" />{saveLabel}</span>}
 			</div> : <>
-				<span className="fp-file-path" title={location.fullPath}>
-					{codeWorkspace ? (
-						relativeDirs.length > 0 && <>
-							<span className="fp-project-name">{relativeDirs.join(" / ")}</span>
-							<span className="fp-path-separator"> / </span>
-						</>
-					) : (
-						<>
-							<span className="fp-project-name">{file.cwd.split(/[\\/]/).filter(Boolean).at(-1)}</span>
-							<span className="fp-path-separator"> / </span>
-						</>
-					)}
-					<span className="fp-file-name">{codeWorkspace ? file.name : location.relativePath.split("/").join(" / ")}</span>
-					{useTopbarHeader && canEdit && dirty && status !== "saving" && (
-						<span className="fp-dirty-dot" title={t("fileUnsaved")} aria-label={t("fileUnsaved")} />
-					)}
-				</span>
+				{!useActionsOnly && (
+					<span className="fp-file-path" title={location.fullPath}>
+						{codeWorkspace ? (
+							relativeDirs.length > 0 && <>
+								<span className="fp-project-name">{relativeDirs.join(" / ")}</span>
+								<span className="fp-path-separator"> / </span>
+							</>
+						) : (
+							<>
+								<span className="fp-project-name">{file.cwd.split(/[\\/]/).filter(Boolean).at(-1)}</span>
+								<span className="fp-path-separator"> / </span>
+							</>
+						)}
+						<span className="fp-file-name">{codeWorkspace ? file.name : location.relativePath.split("/").join(" / ")}</span>
+						{useTopbarHeader && canEdit && dirty && status !== "saving" && (
+							<span className="fp-dirty-dot" title={t("fileUnsaved")} aria-label={t("fileUnsaved")} />
+						)}
+					</span>
+				)}
 				{showSaveStatus && <span className="fp-header-status" role="status" data-state={status === "failed" ? "failed" : dirty ? "dirty" : status}>
 					{saveLabel}
 				</span>}
@@ -1054,7 +1076,7 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 						{!dialog && <span>{useTopbarHeader ? t("save") : t("saveFile")}</span>}
 					</button>
 				)}
-				{!dialog && codeWorkspace && <button type="button" className="fp-nav-btn fp-close-btn" aria-label={t("close")} title={t("close")} disabled={status === "saving"} onClick={handleClose}><FiX aria-hidden="true" /></button>}
+				{!useActionsOnly && !dialog && codeWorkspace && <button type="button" className="fp-nav-btn fp-close-btn" aria-label={t("close")} title={t("close")} disabled={status === "saving"} onClick={handleClose}><FiX aria-hidden="true" /></button>}
 			</div>
 		</div>
 	);

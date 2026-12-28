@@ -73,23 +73,25 @@ try {
 	assert.equal(await page.locator(".drawer-left .workspace-projects-bar").count(), 0, "Redundant Projects header removed");
 	assert.equal(await page.locator(".drawer-left .panel-projects").count(), 0, "Redundant Projects card removed");
 	assert.equal(Math.round((await page.locator(".drawer-left").boundingBox()).width), 260);
-	const switcherBox = await page.locator(".compact-workspace-switcher").boundingBox();
-	const topbarBox = await page.locator(".ide-topbar").boundingBox();
-	assert(Math.abs((switcherBox.y + switcherBox.height) - (topbarBox.y + topbarBox.height)) <= 1,
-		`Workspace header bottom (${switcherBox.y + switcherBox.height}) must align with TopBar bottom (${topbarBox.y + topbarBox.height})`);
+	const leftHeaderBox = await page.locator(".winc-left-header").boundingBox();
+	const editorHeaderBox = await page.locator(".ide-topbar").boundingBox();
+	const termHeaderBox = await page.locator(".winc-terminal-header").boundingBox();
+	assert(Math.abs(leftHeaderBox.y - editorHeaderBox.y) <= 1 && Math.abs(editorHeaderBox.y - termHeaderBox.y) <= 1,
+		`Three card headers must align flush at top (left=${leftHeaderBox.y}, editor=${editorHeaderBox.y}, term=${termHeaderBox.y})`);
+	assert(Math.abs((leftHeaderBox.y + leftHeaderBox.height) - (editorHeaderBox.y + editorHeaderBox.height)) <= 1
+		&& Math.abs((editorHeaderBox.y + editorHeaderBox.height) - (termHeaderBox.y + termHeaderBox.height)) <= 1,
+		`Three card header dividers must align horizontally`);
 
-	// 2. IDEA-style folder semantics & indentation (src indented under demo with blue source icon)
+	// 2. IDEA-style folder semantics & indentation + winc Git folder dot
 	const demoBox = await page.locator(".panel-files .tree-root").boundingBox();
 	const srcBox = await page.locator('.panel-files [data-tree-node="src"]').boundingBox();
 	assert(srcBox.x > demoBox.x + 12, `src (${srcBox.x}) should indent under root (${demoBox.x})`);
 	assert.equal(await page.locator('.panel-files [data-tree-node="src"] .tree-folder-source').count(), 1, "src renders as IDEA blue source folder");
+	await page.locator('.panel-files .file-item:has([data-tree-node="src"]) .tree-folder-dot.m').waitFor();
 
 	// 3. Left sidebar collapses to fixed 56px rail, collapsed workspace picker pops out unclipped, and expands back cleanly
-	await page.locator(".project-panel-toggle").click();
+	await page.locator(".winc-left-header .project-panel-toggle").click();
 	assert.equal(Math.round((await page.locator(".drawer-left").boundingBox()).width), 56);
-	const collapsedSwitcherBox = await page.locator(".compact-workspace-switcher").boundingBox();
-	assert(Math.abs((collapsedSwitcherBox.y + collapsedSwitcherBox.height) - (topbarBox.y + topbarBox.height)) <= 1,
-		`Collapsed rail header bottom (${collapsedSwitcherBox.y + collapsedSwitcherBox.height}) must align with TopBar bottom (${topbarBox.y + topbarBox.height})`);
 	await page.locator(".compact-workspace-trigger").click();
 	await page.locator(".workspace-picker").waitFor();
 	const pickerBox = await page.locator(".workspace-picker").boundingBox();
@@ -119,15 +121,14 @@ try {
 	assert.equal(Math.round((await page.locator(".drawer-left").boundingBox()).width), 260);
 	assert.equal(await page.evaluate(() => localStorage.getItem("pi-left-collapsed")), "false");
 
-	// 4. Right-hand single-pane minimal Snowy Terminal: snow scene + live interactive PTY + TopBar toggle
+	// 4. Right-hand Snowy Terminal with winc 38px header: snow scene + live interactive PTY + multi-terminal `+` + collapse/restore toggle
 	await page.locator(".snowy-terminal-pane .snowy-terminal-scene canvas").first().waitFor();
-	assert.equal(await page.locator(".snowy-terminal-pane .term-tabs-block").count(), 0, "Minimal terminal omits redundant tab strip");
-	assert.equal(await page.locator(".snowy-terminal-pane .snowy-terminal-head").count(), 0, "Minimal terminal omits inner header bar");
+	await page.locator(".snowy-terminal-pane .winc-terminal-header .winc-term-tab.is-active").waitFor();
 	await page.locator('.snowy-terminal-pane[data-running="true"]').waitFor();
 	await page.locator(".snowy-terminal-pane .xterm-screen").waitFor();
 	const termBox = await page.locator(".ide-terminal-column").boundingBox();
 	assert(termBox.width >= 400, `Default right terminal width should be >=400px, got ${termBox.width}`);
-	const explorerCard = await page.locator(".sidebar-files-section").boundingBox();
+	const explorerCard = await page.locator(".winc-left-card").boundingBox();
 	const editorCard = await page.locator(".workbench-stage-primary").boundingBox();
 	const terminalCard = await page.locator(".snowy-terminal-card").boundingBox();
 	const gapLeft = Math.round(editorCard.x - (explorerCard.x + explorerCard.width));
@@ -135,6 +136,8 @@ try {
 	const outerLeft = Math.round(explorerCard.x);
 	assert(outerLeft === 8 && Math.abs(gapLeft - gapRight) <= 1 && gapLeft === 8,
 		`Island spacing must be symmetric at 8px (outerLeft=${outerLeft}px, gapLeft=${gapLeft}px, gapRight=${gapRight}px)`);
+	assert(Math.abs(explorerCard.y - editorCard.y) <= 1 && Math.abs(editorCard.y - terminalCard.y) <= 1,
+		`All three floating cards must align flush at top (left=${explorerCard.y}, editor=${editorCard.y}, term=${terminalCard.y})`);
 
 	// Send real shell command (including DECRQM CSI ? 2026 $ p used by omp/Claude/Neovim TUIs)
 	// to verify xterm's production bundle never crashes with `ReferenceError: i is not defined`.
@@ -155,10 +158,16 @@ try {
 	});
 	assert.notEqual(firstRowText, "%", "Fresh zsh terminal must not strand an inverted PROMPT_SP `%` on line 1");
 
-	// Toggle terminal off and back on from TopBar
-	await page.locator(".ide-topbar").getByRole("button", { name: "终端" }).click();
+	// Spawn a second terminal tab via `+` and close it cleanly
+	await page.locator(".winc-term-add-btn").click();
+	await page.waitForFunction(() => document.querySelectorAll(".winc-term-tab").length === 2);
+	await page.locator(".winc-term-tab").nth(1).locator(".winc-tab-close").click();
+	await page.waitForFunction(() => document.querySelectorAll(".winc-term-tab").length === 1);
+
+	// Collapse terminal from right-card header button and restore from bottom status bar
+	await page.locator(".winc-terminal-collapse-btn").click();
 	assert.equal(await page.locator(".snowy-terminal-pane").count(), 0);
-	await page.locator(".ide-topbar").getByRole("button", { name: "终端" }).click();
+	await page.locator(".footer-terminal-btn").click();
 	await page.locator('.snowy-terminal-pane[data-running="true"]').waitFor();
 	await page.locator(".code-workspace-empty .code-empty-search").waitFor();
 	await page.locator(".code-workspace-empty .code-empty-shortcuts").waitFor();
@@ -233,10 +242,10 @@ try {
 	await page.locator(".git-history-dock").getByRole("button", { name: "关闭" }).click();
 	await page.locator(".git-history-dock").waitFor({ state: "detached" });
 
-	// 5c. Tabless single-document header: zero tab strip, Back/Forward in breadcrumb, Recent Files in Cmd+P, Python semantic highlighting
+	// 5c. winc multi-tab strip, Back/Forward arrows, Recent Files in Cmd+P, Python semantic highlighting
 	await page.locator('.panel-files [data-tree-node="src/user.py"]').click();
 	await page.locator(".code-workspace .fp-code-editor .cm-sem-control").first().waitFor();
-	assert.equal(await page.locator(".code-workspace-tabs, .code-tab").count(), 0, "Tab strip removed");
+	assert.equal(await page.locator(".ide-editor-header .winc-tab").count(), 3, "Multi-tab strip keeps README.md, utils.ts, and user.py open");
 	assert(await page.locator(".code-workspace .fp-code-editor .cm-sem-module").count() >= 1, "Python import module highlighted");
 	assert(await page.locator(".code-workspace .fp-code-editor .cm-sem-decorator").count() >= 2, "Python decorator & imported symbol highlighted");
 	assert(await page.locator(".code-workspace .fp-code-editor .cm-sem-type").count() >= 3, "Python type annotations highlighted");
@@ -247,19 +256,24 @@ try {
 		await page.screenshot({ path: join(process.env.PI_IDE_SHOT_DIR, "python-syntax-1440-dark.png") });
 		await page.evaluate(() => { document.documentElement.dataset.appearance = "light"; });
 	}
-	await page.locator(".ide-topbar .code-nav-back").click();
+	// Clicking an inactive tab switches immediately; closing a tab removes it cleanly
+	await page.locator(".ide-editor-header .winc-tab", { hasText: "utils.ts" }).locator(".winc-tab-main").click();
 	await page.locator(".ide-topbar .fp-file-name", { hasText: "utils.ts" }).waitFor();
-	await page.locator(".ide-topbar .code-nav-forward").click();
+	await page.locator(".ide-editor-header .winc-tab", { hasText: "README.md" }).locator(".winc-tab-close").click();
+	assert.equal(await page.locator(".ide-editor-header .winc-tab").count(), 2, "Closing README.md tab leaves 2 open tabs");
+	await page.locator(".ide-topbar .code-nav-back").click();
 	await page.locator(".ide-topbar .fp-file-name", { hasText: "user.py" }).waitFor();
+	await page.locator(".ide-topbar .code-nav-forward").click();
+	await page.locator(".ide-topbar .fp-file-name", { hasText: "utils.ts" }).waitFor();
 	await page.keyboard.press("Control+p");
 	await page.locator(".cs-modal .cs-recent-head").waitFor();
-	await page.locator(".cs-modal .cs-row.cs-file", { hasText: "utils.ts" }).click();
-	await page.locator(".ide-topbar .fp-file-name", { hasText: "utils.ts" }).waitFor();
+	await page.locator(".cs-modal .cs-row.cs-file", { hasText: "user.py" }).click();
+	await page.locator(".ide-topbar .fp-file-name", { hasText: "user.py" }).waitFor();
 
-	// 6. TopBar Changes (Review) & Settings modal work cleanly
-	await page.locator(".ide-topbar").getByRole("button", { name: /变更|Review/ }).click();
+	// 6. Left-card SCM Changes (Review) & Bottom-bar Settings modal work cleanly
+	await page.locator(".winc-left-scm-btn").click();
 	await page.locator(".changes-panel").waitFor();
-	await page.locator(".ide-topbar").getByRole("button", { name: /变更|Review/ }).click();
+	await page.locator(".winc-left-scm-btn").click();
 	await page.locator(".code-workspace").waitFor();
 
 	await page.locator(".topbar-settings-btn").click();
@@ -298,24 +312,24 @@ try {
 		await page.screenshot({ path: join(process.env.PI_IDE_SHOT_DIR, "narrow-768-light.png") });
 	}
 
-	// 8. Electron macOS desktop titlebar clearance: traffic lights (x:18..70, y:17..29) must never collide with switcher or sidebar toggle
+	// 8. Electron macOS desktop titlebar clearance: traffic lights (x:18..70, y:17..29) must never collide with sidebar toggle or workspace switcher
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await page.evaluate(() => {
 		document.documentElement.classList.add("lite-desktop", "lite-desktop-darwin");
 	});
 	await page.waitForTimeout(80);
+	const macToggleBox = await page.locator(".winc-left-header .project-panel-toggle").boundingBox();
 	const macTriggerBox = await page.locator(".compact-workspace-trigger").boundingBox();
-	const macToggleBox = await page.locator(".ide-topbar .project-panel-toggle").boundingBox();
-	assert(macTriggerBox && macTriggerBox.x >= 80, `macOS desktop workspace trigger must clear traffic lights (>=80px), got x=${macTriggerBox?.x}`);
-	assert(macToggleBox && macToggleBox.x >= 260, `macOS desktop sidebar toggle must stay inside TopBar (>=260px), got x=${macToggleBox?.x}`);
+	assert(macToggleBox && macToggleBox.x >= 80, `macOS desktop sidebar toggle must clear traffic lights (>=80px), got x=${macToggleBox?.x}`);
+	assert(macTriggerBox && macTriggerBox.y >= 42, `macOS desktop workspace trigger must sit below traffic lights (>=42px), got y=${macTriggerBox?.y}`);
 	if (process.env.PI_IDE_SHOT_DIR) {
 		await page.screenshot({ path: join(process.env.PI_IDE_SHOT_DIR, "desktop-darwin-1440-light.png") });
 	}
-	await page.locator(".ide-topbar .project-panel-toggle").click();
+	await page.locator(".winc-left-header .project-panel-toggle").click();
 	await page.waitForTimeout(80);
 	const macCollapsedToggle = await page.locator(".ide-topbar .project-panel-toggle").boundingBox();
 	const macCollapsedTrigger = await page.locator(".compact-workspace-trigger").boundingBox();
-	assert(macCollapsedToggle && macCollapsedToggle.x >= 80, `Collapsed macOS TopBar toggle must clear traffic lights (>=80px), got x=${macCollapsedToggle?.x}`);
+	assert(macCollapsedToggle && macCollapsedToggle.x >= 80, `Collapsed macOS Editor header toggle must clear traffic lights (>=80px), got x=${macCollapsedToggle?.x}`);
 	assert(macCollapsedTrigger && macCollapsedTrigger.y >= 42, `Collapsed macOS workspace trigger must sit below traffic lights (>=42px), got y=${macCollapsedTrigger?.y}`);
 	await page.locator(".compact-project-shortcut").click();
 	await page.evaluate(() => {

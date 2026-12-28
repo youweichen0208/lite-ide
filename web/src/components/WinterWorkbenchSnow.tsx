@@ -19,7 +19,7 @@ function collectWorkbenchSnowLayout(doc: Document): WorkbenchSnowLayout {
 		}
 	};
 
-	addRect(".ide-shell > .drawer-left:not([data-fluid-drawer='overlay']) .sidebar-files-section", "sidebar");
+	addRect(".ide-shell > .drawer-left:not([data-fluid-drawer='overlay']) .winc-left-card", "sidebar");
 	addRect(".ide-shell .ide-body > .workbench-stage > .workbench-stage-primary", "editor");
 	addRect(".ide-shell .ide-body > .workbench-stage > .py-run-panel", "console");
 

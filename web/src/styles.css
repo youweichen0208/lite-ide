@@ -11491,28 +11491,49 @@ main.main, .wiki-assistant .main {
 }
 .lsp-action-btn svg { width: 13px; height: 13px; flex: none; }
 
-/* --------------------------------------------------- Pure IDE Shell — JetBrains Islands Light & Winter Frost Theme */
+/* --------------------------------------------------- Pure IDE Shell — winc Three-Card Minimalist & Winter Snow Theme */
 :root {
-	--island-canvas: #ebedf0;
+	--island-canvas: #f3f4f6;
 	--island-surface: #ffffff;
-	--island-border: #dcdfe6;
-	--island-gutter-border: #eceef2;
-	--island-active-line: #f2f6fc;
+	--island-border: #e5e7eb;
+	--island-gutter-border: #eef0f3;
+	--island-active-line: #f4f7fc;
 	--island-shadow: 0 1px 2px color-mix(in srgb, var(--shadow-color) 4%, transparent);
+	--winc-header-h: 38px;
+	--winc-tab-active: #eef0f3;
+	--winc-tab-hover: #f5f6f8;
+	--winc-tree-selected: #e8f1fd;
+	--winc-tree-hover: #f3f5f8;
+	--winc-ws-badge-bg: #27272a;
+	--winc-ws-badge-fg: #ffffff;
+	--winc-git-mod: #2563eb;
+	--winc-git-add: #16a34a;
+	--winc-term-fg: #1f2328;
+	--winc-term-cursor: #111827;
 	--cream-surface: var(--island-canvas);
 	--cream-surface-soft: var(--island-canvas);
 	--cream-border: var(--island-border);
-	--cream-hover: #e1e4ea;
-	--cream-active: #d6dae2;
+	--cream-hover: #e8eaee;
+	--cream-active: #dde1e8;
 	--cream-input: var(--island-surface);
 }
 :root[data-appearance="dark"] {
-	--island-canvas: #121418;
-	--island-surface: var(--bg-elev);
-	--island-border: var(--border-soft);
-	--island-gutter-border: var(--border-soft);
+	--island-canvas: #111317;
+	--island-surface: #181b21;
+	--island-border: #272b34;
+	--island-gutter-border: #232730;
 	--island-active-line: color-mix(in srgb, var(--accent) 10%, transparent);
 	--island-shadow: 0 1px 3px color-mix(in srgb, var(--shadow-color) 45%, transparent);
+	--winc-tab-active: #252a34;
+	--winc-tab-hover: #1f232c;
+	--winc-tree-selected: #1c2c45;
+	--winc-tree-hover: #20242d;
+	--winc-ws-badge-bg: #3b4252;
+	--winc-ws-badge-fg: #f3f4f6;
+	--winc-git-mod: #60a5fa;
+	--winc-git-add: #4ade80;
+	--winc-term-fg: #e6e8ef;
+	--winc-term-cursor: #93c5fd;
 	--cream-surface: var(--island-canvas);
 	--cream-surface-soft: var(--island-canvas);
 	--cream-border: var(--island-border);
@@ -11530,22 +11551,22 @@ main.main, .wiki-assistant .main {
 	--winter-surface: var(--island-surface);
 	--winter-surface-soft: var(--island-canvas);
 	--winter-border: var(--island-border);
-	--winter-hover: var(--cream-hover);
-	--winter-active: var(--cream-active);
+	--winter-hover: var(--winc-tab-hover);
+	--winter-active: var(--winc-tab-active);
 	--explorer-bg: transparent;
-	--explorer-hover: var(--row-hover);
-	--explorer-selected: var(--row-active);
+	--explorer-hover: var(--winc-tree-hover);
+	--explorer-selected: var(--winc-tree-selected);
 	--explorer-search: var(--cream-input);
 }
 :root[data-appearance="dark"] .ide-workbench-root {
 	--winter-surface: var(--island-surface);
 	--winter-surface-soft: var(--island-canvas);
 	--winter-border: var(--island-border);
-	--winter-hover: var(--cream-hover);
-	--winter-active: var(--cream-active);
+	--winter-hover: var(--winc-tab-hover);
+	--winter-active: var(--winc-tab-active);
 	--explorer-bg: transparent;
-	--explorer-hover: var(--row-hover);
-	--explorer-selected: var(--row-active);
+	--explorer-hover: var(--winc-tree-hover);
+	--explorer-selected: var(--winc-tree-selected);
 	--explorer-search: var(--cream-input);
 }
 .ide-shell {
@@ -11553,6 +11574,7 @@ main.main, .wiki-assistant .main {
 	flex: 1 1 0px;
 	min-height: 0;
 	min-width: 0;
+	padding-top: 8px;
 	overflow: hidden;
 	background: transparent;
 }
@@ -11564,12 +11586,13 @@ main.main, .wiki-assistant .main {
 	height: 100%;
 	min-height: 0;
 	width: 260px;
+	padding: 0 0 8px 8px;
 	overflow: visible;
 	border-right: 0;
 	background: transparent;
 }
 .ide-shell > .drawer-left.open {
-	background: var(--island-canvas);
+	background: transparent;
 }
 .ide-shell > .drawer-left[data-fluid-drawer="overlay"] {
 	position: fixed;
@@ -11577,7 +11600,8 @@ main.main, .wiki-assistant .main {
 	bottom: 0;
 	left: 0;
 	z-index: 80;
-	width: min(292px, 86vw);
+	width: min(296px, 86vw);
+	padding: 8px;
 	flex-direction: column;
 	background: var(--island-canvas);
 	box-shadow: 8px 0 32px color-mix(in srgb, var(--shadow-color) 24%, transparent);
@@ -11587,14 +11611,8 @@ main.main, .wiki-assistant .main {
 	flex: 1 1 0px;
 	min-height: 0;
 }
-.ide-shell > .drawer-left[data-fluid-drawer="overlay"] > .compact-navigation .global-navigation {
-	padding: 0 8px 8px;
-}
 .ide-shell > .drawer-left[data-fluid-drawer="overlay"]:not(.open) {
 	pointer-events: none;
-}
-.ide-shell:has(> .drawer-left[data-fluid-drawer="overlay"]) .ide-topbar {
-	padding-left: 8px;
 }
 .ide-shell:has(> .drawer-left[data-fluid-drawer="overlay"]) .ide-body > .workbench-stage {
 	padding-left: 8px;
@@ -11607,137 +11625,368 @@ main.main, .wiki-assistant .main {
 	height: 100%;
 	background: transparent;
 }
-.ide-shell > .drawer-left > .compact-navigation .global-navigation,
-.design-workspace .ide-shell > .drawer-left > .compact-navigation .global-navigation:has(.sidebar-files-section) {
+
+/* Unified Left Explorer Card */
+.ide-shell > .drawer-left > .compact-navigation .global-navigation.winc-left-card,
+.design-workspace .ide-shell > .drawer-left > .compact-navigation .global-navigation.winc-left-card:has(.sidebar-files-section) {
 	width: 100%;
 	max-width: none;
 	height: 100%;
-	padding: 0 4px 8px 8px;
-	border-right: 0;
-	background: transparent;
+	padding: 0;
+	border: 1px solid var(--island-border);
+	border-radius: var(--r-lg);
+	background: var(--island-surface);
+	box-shadow: var(--island-shadow);
+	display: flex;
+	flex-direction: column;
+	overflow: visible;
 }
-.design-workspace .ide-shell .compact-navigation .sidebar-body:has(> .sidebar-files-section) {
-	margin-inline: 0;
+.winc-left-header {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	flex: none;
+	height: var(--winc-header-h);
+	min-height: var(--winc-header-h);
+	max-height: var(--winc-header-h);
+	padding: 0 8px;
+	border-bottom: 1px solid var(--island-gutter-border);
+	box-sizing: border-box;
+}
+.winc-left-header-spacer {
+	flex: 1 1 auto;
+}
+.winc-left-tabs {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+}
+.winc-left-header .icon-btn,
+.winc-left-tab-btn,
+.winc-rail-btn {
+	position: relative;
+	display: inline-grid;
+	place-items: center;
+	width: 26px;
+	height: 26px;
+	min-width: 26px;
+	min-height: 26px;
+	padding: 0;
+	border: 0;
+	border-radius: var(--r-sm);
+	background: transparent;
+	color: var(--text-dim);
+	cursor: pointer;
+	transition: background-color 120ms ease, color 120ms ease;
+}
+.winc-left-header .icon-btn:hover,
+.winc-left-tab-btn:hover,
+.winc-rail-btn:hover {
+	background: var(--winc-tab-hover);
+	color: var(--heading);
+}
+.winc-left-tab-btn.active,
+.winc-rail-btn.active {
+	background: var(--winc-tab-active);
+	color: var(--heading);
+}
+.winc-left-header .icon-btn svg,
+.winc-left-tab-btn svg,
+.winc-rail-btn svg {
+	width: 14.5px;
+	height: 14.5px;
+}
+.winc-scm-dot {
+	position: absolute;
+	top: 4px;
+	right: 4px;
+	width: 5px;
+	height: 5px;
+	border-radius: 50%;
+	background: var(--winc-git-mod);
+}
+
+/* Row 2 inside Left Card: Workspace initials switcher + inline tree action icons */
+.ide-shell .workspace-actions.winc-workspace-row {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	justify-content: space-between;
+	gap: 4px;
+	flex: none;
+	height: 34px;
+	min-height: 34px;
+	padding: 4px 8px 2px;
+	margin: 0;
 }
 .ide-shell .compact-workspace-switcher {
-	height: 40px;
+	position: relative;
+	display: flex;
+	align-items: center;
+	flex: 1 1 0px;
+	min-width: 0;
+	height: 26px;
 	box-sizing: border-box;
 	margin-inline: 0;
-	padding: 0 2px;
+	padding: 0;
 	border-bottom: 0;
 	background: transparent;
 }
 .ide-shell .compact-workspace-switcher .workspace-picker {
-	top: calc(100% + 4px);
-	inset-inline: 0;
+	top: calc(100% + 6px);
+	left: 0;
+	right: auto;
+	width: 236px;
 	z-index: 120;
 	border-color: var(--island-border);
 	background: var(--island-surface);
 	box-shadow: var(--card-shadow);
 }
-.ide-shell .compact-workspace-trigger {
-	display: flex;
+.ide-shell .compact-navigation .compact-workspace-trigger {
+	display: inline-flex;
 	align-items: center;
-	height: 28px;
-	min-height: 28px;
-	gap: 7px;
-	padding: 0 7px;
-	border: 1px solid transparent;
+	width: auto;
+	max-width: 100%;
+	height: 26px;
+	min-height: 26px;
+	gap: 6px;
+	padding: 0 5px 0 2px;
+	border: 0;
 	border-radius: var(--r-sm);
 	background: transparent;
 	color: var(--heading);
-	transition: background 120ms ease;
+	cursor: pointer;
+	transition: background-color 120ms ease;
 }
-.ide-shell .compact-workspace-trigger > small {
+.ide-shell .compact-navigation .compact-workspace-trigger > small {
 	display: none;
 }
-.ide-shell .compact-workspace-trigger > .workspace-book {
-	width: 16px;
-	height: 16px;
+.ide-shell .compact-navigation .compact-workspace-trigger > .winc-ws-badge {
+	display: inline-grid;
+	place-items: center;
 	flex: none;
+	width: 20px;
+	height: 20px;
+	min-width: 20px;
+	text-align: center;
+	border-radius: var(--r-sm);
+	background: var(--winc-ws-badge-bg);
+	color: var(--winc-ws-badge-fg);
+	font: 700 9.5px/1 var(--sans);
+	letter-spacing: 0.02em;
 }
-.ide-shell .compact-workspace-trigger > span {
+.ide-shell .compact-navigation .compact-workspace-trigger > span:not(.winc-ws-badge) {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 	font: 600 13px/20px var(--sans);
 	color: var(--heading);
 }
-.ide-shell .compact-workspace-trigger > svg:last-child {
+.ide-shell .compact-navigation .compact-workspace-trigger > svg:last-child {
 	grid-column: auto;
-	margin-left: auto;
-	width: 13px;
-	height: 13px;
+	grid-row: auto;
+	width: 12.5px;
+	height: 12.5px;
 	flex: none;
+	color: var(--text-dim);
 }
-.ide-shell .compact-workspace-trigger:hover {
-	background: var(--winter-hover);
+.ide-shell .compact-navigation .compact-workspace-trigger:hover {
+	background: var(--winc-tab-hover);
 	border-color: transparent;
 }
-.ide-shell .compact-workspace-trigger[aria-expanded="true"] {
-	background: var(--winter-active);
-	border-color: var(--winter-border);
+.ide-shell .compact-navigation .compact-workspace-trigger[aria-expanded="true"] {
+	background: var(--winc-tab-active);
+	border-color: transparent;
 }
-.ide-shell > .drawer-left > .compact-navigation.directory-collapsed .global-navigation,
-.design-workspace .ide-shell > .drawer-left > .compact-navigation.directory-collapsed .global-navigation:has(.sidebar-files-section) {
-	padding: 0 0 8px;
+.winc-tree-toolbar-host {
+	display: inline-flex;
 	align-items: center;
+	flex: none;
 }
-.ide-shell .compact-navigation.directory-collapsed .workspace-actions {
-	width: 100%;
+.winc-tree-toolbar-host .winc-tree-actions {
+	position: static;
+	transform: none;
+	display: inline-flex;
+	align-items: center;
+	gap: 1px;
+	opacity: 1;
+	pointer-events: auto;
 }
-.ide-shell .compact-navigation.directory-collapsed .compact-workspace-switcher {
-	width: 100%;
+.winc-tree-toolbar-host .tree-menu-trigger {
+	display: inline-grid;
+	place-items: center;
+	width: 22px;
+	height: 22px;
+	min-width: 22px;
+	min-height: 22px;
 	padding: 0;
-	justify-content: center;
+	border: 0;
+	border-radius: var(--r-sm);
+	background: transparent;
+	color: var(--text-dim);
+	cursor: pointer;
+	transition: background-color 120ms ease, color 120ms ease;
 }
-.ide-shell .compact-navigation.directory-collapsed .compact-workspace-trigger {
-	width: 32px;
+.winc-tree-toolbar-host .tree-menu-trigger:hover {
+	background: var(--winc-tab-hover);
+	color: var(--heading);
+}
+.winc-tree-toolbar-host .tree-menu-trigger.active {
+	background: var(--winc-tab-active);
+	color: var(--heading);
+}
+.winc-tree-toolbar-host .tree-menu-trigger svg {
+	width: 13.5px;
+	height: 13.5px;
+}
+
+/* Collapsed 56px Left Rail Card */
+.ide-shell > .drawer-left > .compact-navigation.directory-collapsed .global-navigation.winc-left-card,
+.design-workspace .ide-shell > .drawer-left > .compact-navigation.directory-collapsed .global-navigation.winc-left-card:has(.sidebar-files-section) {
+	padding: 6px 0 8px;
+	align-items: center;
+	gap: 4px;
+}
+.ide-shell .compact-navigation.directory-collapsed .winc-workspace-row {
+	width: 100%;
 	height: 32px;
 	min-height: 32px;
 	padding: 0;
 	justify-content: center;
+}
+.ide-shell .compact-navigation.directory-collapsed .compact-workspace-switcher {
+	width: 100%;
+	justify-content: center;
+}
+.ide-shell .compact-navigation.directory-collapsed .compact-workspace-trigger {
+	width: 30px;
+	height: 30px;
+	min-height: 30px;
+	padding: 0;
+	justify-content: center;
 	margin-inline: auto;
 }
+.ide-shell .compact-navigation.directory-collapsed .compact-workspace-trigger > .winc-ws-badge {
+	display: inline-grid;
+}
+.ide-shell .compact-navigation.directory-collapsed .compact-workspace-trigger > :not(.winc-ws-badge) {
+	display: none;
+}
 .ide-shell .compact-navigation.directory-collapsed .compact-project-shortcut {
-	width: 32px;
-	height: 32px;
-	margin: 6px auto 0;
+	width: 30px;
+	height: 30px;
+	margin: 2px auto 0;
 	border-radius: var(--r-sm);
 }
+.winc-rail-actions {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 4px;
+	margin-top: 2px;
+}
 .ide-shell .compact-navigation.directory-collapsed .compact-workspace-switcher .workspace-picker {
-	inset-inline: 8px auto;
+	top: 0;
+	left: calc(100% + 8px);
+	right: auto;
 	width: 244px;
+}
+
+/* File Tree inside Unified Left Card */
+.design-workspace .ide-shell .compact-navigation .sidebar-body:has(> .sidebar-files-section) {
+	margin-inline: 0;
+	overflow: hidden;
+	border-radius: 0 0 var(--r-lg) var(--r-lg);
 }
 .ide-shell .sidebar-files-section,
 :root .design-workspace .ide-shell .sidebar-files-section {
 	margin-top: 0;
 	padding-top: 0;
-	border: 1px solid var(--island-border);
-	border-radius: var(--r-lg);
-	background: var(--island-surface);
-	box-shadow: var(--island-shadow);
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	box-shadow: none;
 	overflow: hidden;
 }
-.ide-shell .panel-files .tree-search {
-	border-color: var(--island-border);
-	background: var(--cream-input);
-	box-shadow: 0 1px 2px var(--shadow-soft);
+.ide-shell .panel-files .panel-body {
+	padding: 2px 6px 6px;
 }
-.ide-shell .panel-files .tree-search:hover {
-	border-color: var(--border);
-	background: var(--island-surface);
+:root .design-workspace .ide-shell .workspace-file-panel :is(.tree-root, .file-item) {
+	height: 26px;
+	min-height: 26px;
+	border-radius: var(--r-sm);
+}
+:root .ide-shell .workspace-file-panel .file-item.is-excluded > .file-dir-main {
+	opacity: 0.56;
 }
 :root .ide-shell .design-workspace .workspace-file-panel :is(.file-item:hover, .tree-root:hover),
 :root .ide-shell .compact-navigation .workspace-file-panel .tree-root-row > .tree-root.project-item:hover {
-	background: var(--row-hover);
+	background: var(--winc-tree-hover);
 }
 :root .ide-shell .workspace-file-panel .file-item.selected,
 :root .design-workspace .ide-shell .workspace-file-panel .file-item.selected {
-	background: var(--row-active);
+	background: var(--winc-tree-selected);
+	color: var(--heading);
 	box-shadow: none;
 }
+:root .ide-shell .workspace-file-panel .file-item.selected > :is(.file-name, .file-dir-main) {
+	color: var(--heading);
+	font-weight: 500;
+}
+.ide-shell .workspace-file-panel .tree-folder-dot {
+	flex: none;
+	width: 6px;
+	height: 6px;
+	margin-right: 4px;
+	border-radius: 50%;
+}
+.ide-shell .workspace-file-panel .tree-folder-dot.m {
+	background: var(--winc-git-mod);
+}
+.ide-shell .workspace-file-panel .tree-folder-dot.a {
+	background: var(--winc-git-add);
+}
+.ide-shell .workspace-file-panel .tree-change-badge {
+	min-width: 14px;
+	height: 16px;
+	padding: 0 2px;
+	border-radius: 0;
+	background: transparent;
+	font: 600 11px/16px var(--mono);
+}
+.ide-shell .workspace-file-panel .tree-change-badge.m {
+	background: transparent;
+	color: var(--winc-git-mod);
+}
+.ide-shell .workspace-file-panel .tree-change-badge.a {
+	background: transparent;
+	color: var(--winc-git-add);
+}
 .ide-shell .code-outline {
-	border-top-color: var(--island-border);
+	border-top: 1px solid var(--island-gutter-border);
 	background: var(--island-surface);
 }
+.winc-outline-stub {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex: none;
+	height: 30px;
+	padding: 0 10px;
+	border-top: 1px solid var(--island-gutter-border);
+	color: var(--text-dim);
+	font: 500 12px/1 var(--sans);
+	user-select: none;
+}
+.winc-outline-stub svg {
+	width: 13px;
+	height: 13px;
+	color: var(--text-faint);
+}
+
+/* Main Column (Middle Editor Card + Right Terminal Card) */
 .ide-main-column {
 	display: flex;
 	flex-direction: column;
@@ -11746,363 +11995,6 @@ main.main, .wiki-assistant .main {
 	min-height: 0;
 	overflow: hidden;
 	background: transparent;
-}
-.ide-shell .ide-topbar {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 6px;
-	flex: none;
-	height: 40px;
-	min-height: 40px;
-	max-height: 40px;
-	box-sizing: border-box;
-	padding: 0 10px 0 4px;
-	border-bottom: 0;
-	background: transparent;
-}
-.ide-topbar .topbar-left,
-.ide-topbar .topbar-right {
-	display: flex;
-	align-items: center;
-	gap: 3px;
-	flex: none;
-	min-width: 0;
-}
-.ide-topbar .topbar-file-slot {
-	position: relative;
-	display: flex;
-	align-items: center;
-	flex: 1 1 0px;
-	min-width: 0;
-	height: 100%;
-	padding-inline: 2px;
-	border: 0;
-	border-radius: 0;
-	background: transparent;
-	box-shadow: none;
-}
-.ide-topbar .topbar-file-slot::before,
-.ide-topbar .topbar-file-slot::after {
-	content: "";
-	flex: none;
-	width: 1px;
-	height: 14px;
-	background: var(--island-border);
-}
-.ide-topbar .topbar-file-slot::before { margin-right: 8px; }
-.ide-topbar .topbar-file-slot::after { margin-left: 8px; }
-.ide-topbar .fp-title-row-inline {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	flex: 1 1 0px;
-	min-width: 0;
-	height: 100%;
-	min-height: 0;
-	padding: 0;
-	border: 0;
-	background: transparent;
-}
-.ide-topbar .fp-title-row-inline .fp-file-path {
-	display: flex;
-	align-items: center;
-	flex: 1 1 auto;
-	min-width: 0;
-	color: var(--heading);
-	font: 500 13px/20px var(--sans);
-}
-.ide-topbar .fp-title-row-inline :is(.fp-project-name, .fp-file-name) {
-	min-width: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-.ide-topbar .fp-title-row-inline .fp-project-name {
-	flex-shrink: 3;
-	color: var(--text-dim);
-	font-weight: 400;
-}
-.ide-topbar .fp-title-row-inline .fp-path-separator {
-	flex: none;
-	margin-inline: 5px;
-	color: var(--text-faint);
-}
-.ide-topbar .fp-title-row-inline .fp-header-status {
-	flex: none;
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-	font: 400 12px/18px var(--sans);
-	color: var(--text-dim);
-	white-space: nowrap;
-}
-.ide-topbar .fp-title-row-inline .fp-header-status time {
-	display: none;
-}
-.ide-topbar .fp-title-row-inline .fp-nav-btn {
-	width: 28px;
-	height: 28px;
-	min-height: 28px;
-	border: 0;
-	border-radius: var(--r-sm);
-	background: transparent;
-	color: var(--text-dim);
-	transition: background-color 120ms ease, color 120ms ease;
-}
-.ide-topbar .fp-title-row-inline .fp-nav-btn:hover:not(:disabled) {
-	background: color-mix(in srgb, var(--heading) 7%, transparent);
-	color: var(--heading);
-}
-.ide-topbar .fp-title-row-inline .fp-header-actions {
-	display: flex;
-	align-items: center;
-	gap: 3px;
-	flex: none;
-}
-.ide-topbar .fp-title-row-inline :is(.fp-header-action, .wiki-outline-toggle) {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	gap: 4px;
-	width: 28px;
-	height: 28px;
-	min-width: 28px;
-	min-height: 28px;
-	padding: 0;
-	border: 0;
-	border-radius: var(--r-sm);
-	background: transparent;
-	color: var(--text-dim);
-	font: 500 12.5px/1 var(--sans);
-	cursor: pointer;
-	transition: background-color 120ms ease, color 120ms ease;
-}
-.ide-topbar .fp-title-row-inline .fp-header-action span {
-	display: none;
-}
-.ide-topbar .fp-title-row-inline :is(.fp-header-action, .wiki-outline-toggle, .fp-more > summary) svg {
-	width: 14.5px;
-	height: 14.5px;
-	flex: none;
-}
-.ide-topbar .fp-title-row-inline :is(.fp-header-action, .wiki-outline-toggle):hover:not(:disabled) {
-	background: color-mix(in srgb, var(--heading) 7%, transparent);
-	color: var(--heading);
-}
-.ide-topbar .fp-title-row-inline :is(.fp-header-action.active, .fp-header-action[aria-pressed="true"], .wiki-outline-toggle[aria-expanded="true"]) {
-	background: color-mix(in srgb, var(--heading) 8%, transparent);
-	color: var(--heading);
-}
-.ide-topbar .fp-title-row-inline .wiki-outline-toggle:disabled {
-	opacity: 0.4;
-	cursor: default;
-}
-.ide-topbar .fp-title-row-inline .fp-more {
-	position: relative;
-}
-.ide-topbar .fp-title-row-inline .fp-more > summary {
-	display: inline-grid;
-	place-items: center;
-	width: 28px;
-	height: 28px;
-	min-height: 28px;
-	padding: 0;
-	border: 0;
-	border-radius: var(--r-sm);
-	background: transparent;
-	color: var(--text-dim);
-	cursor: pointer;
-	transition: background-color 120ms ease, color 120ms ease;
-}
-.ide-topbar .fp-title-row-inline .fp-more > summary:hover,
-.ide-topbar .fp-title-row-inline .fp-more[open] > summary {
-	background: color-mix(in srgb, var(--heading) 8%, transparent);
-	color: var(--heading);
-}
-.ide-topbar .fp-title-row-inline .fp-more-actions {
-	top: calc(100% + 7px);
-	bottom: auto;
-	right: 0;
-	z-index: 60;
-	width: 240px;
-	max-height: calc(100dvh - 80px);
-	overflow: auto;
-	overscroll-behavior: contain;
-	display: grid;
-	grid-template-columns: minmax(0, 1fr);
-	gap: 2px;
-	padding: 7px;
-	border-color: var(--border);
-	background: var(--bg-elev);
-}
-.ide-topbar .fp-title-row-inline .fp-more-actions .btn {
-	display: flex;
-	align-items: center;
-	gap: 9px;
-	min-height: 32px;
-	font: 13px var(--sans);
-}
-.ide-topbar .fp-title-row-inline .fp-more-actions svg {
-	width: 14px;
-	height: 14px;
-	color: var(--text-dim);
-}
-.ide-topbar .fp-title-row-inline .fp-dirty-dot {
-	flex: none;
-	width: 6px;
-	height: 6px;
-	margin-left: 7px;
-	border-radius: 50%;
-	background: var(--yellow);
-}
-.ide-topbar .fp-title-row-inline .fp-header-save {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	gap: 5px;
-	height: 28px;
-	min-height: 28px;
-	padding: 0 10px;
-	margin-inline: 2px;
-	border: 1px solid color-mix(in srgb, var(--winter-ice) 46%, transparent);
-	border-radius: var(--r-sm);
-	background: color-mix(in srgb, var(--winter-powder) 76%, var(--bg-elev));
-	color: var(--accent-text);
-	font: 500 12.5px/1 var(--sans);
-	cursor: pointer;
-	transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
-}
-.ide-topbar .fp-title-row-inline .fp-header-save:hover:not(:disabled) {
-	background: color-mix(in srgb, var(--winter-drift) 72%, var(--bg-elev));
-	border-color: color-mix(in srgb, var(--accent) 52%, transparent);
-	color: var(--accent-text);
-}
-:root[data-appearance="dark"] .ide-topbar .fp-title-row-inline .fp-header-save {
-	border-color: color-mix(in srgb, var(--winter-ice) 38%, transparent);
-	background: color-mix(in srgb, var(--winter-ice) 18%, transparent);
-	color: var(--winter-frost);
-}
-:root[data-appearance="dark"] .ide-topbar .fp-title-row-inline .fp-header-save:hover:not(:disabled) {
-	border-color: color-mix(in srgb, var(--winter-frost) 52%, transparent);
-	background: color-mix(in srgb, var(--winter-ice) 26%, transparent);
-	color: var(--winter-frost);
-}
-.ide-topbar .fp-title-row-inline .fp-header-save:focus-visible {
-	outline: 2px solid var(--accent);
-	outline-offset: 2px;
-}
-.ide-topbar .fp-title-row-inline .fp-header-save:disabled {
-	opacity: 0.45;
-	cursor: default;
-}
-@media (max-width: 960px) {
-	.ide-topbar .fp-title-row-inline .fp-project-name,
-	.ide-topbar .fp-title-row-inline .fp-path-separator,
-	.ide-topbar .fp-title-row-inline .fp-header-status {
-		display: none;
-	}
-}
-@media (max-width: 640px) {
-	.ide-shell .ide-topbar {
-		padding: 0 6px;
-		gap: 4px;
-	}
-	.ide-topbar .topbar-left,
-	.ide-topbar .topbar-right {
-		gap: 2px;
-	}
-	.ide-topbar .topbar-file-slot {
-		padding-inline: 2px;
-	}
-	.ide-topbar .topbar-file-slot::before,
-	.ide-topbar .topbar-file-slot::after,
-	.ide-topbar .topbar-action-btn > span:not(.topbar-badge),
-	.ide-topbar .fp-title-row-inline .fp-nav-group,
-	.ide-topbar .fp-title-row-inline .fp-header-action,
-	.ide-topbar .fp-title-row-inline .fp-lsp-status {
-		display: none;
-	}
-	.ide-topbar .topbar-action-btn {
-		padding: 0 6px;
-		gap: 4px;
-	}
-}
-.ide-topbar .icon-btn {
-	display: inline-grid;
-	place-items: center;
-	width: 28px;
-	height: 28px;
-	padding: 0;
-	border: 0;
-	border-radius: var(--r-sm);
-	background: transparent;
-	color: var(--text-dim);
-	cursor: pointer;
-	transition: background 120ms ease, color 120ms ease;
-}
-.ide-topbar .icon-btn:hover {
-	background: color-mix(in srgb, var(--heading) 7%, transparent);
-	color: var(--heading);
-}
-.ide-topbar .icon-btn svg {
-	width: 14.5px;
-	height: 14.5px;
-}
-.ide-topbar .topbar-project-crumb {
-	font: 500 13px/20px var(--sans);
-	color: var(--text-dim);
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-	padding-inline: 6px;
-}
-.ide-topbar .topbar-action-btn {
-	display: inline-flex;
-	align-items: center;
-	gap: 5px;
-	height: 28px;
-	padding: 0 9px;
-	border: 1px solid transparent;
-	border-radius: var(--r-sm);
-	background: transparent;
-	color: var(--text-dim);
-	font: 500 12.5px/1 var(--sans);
-	cursor: pointer;
-	white-space: nowrap;
-	transition: background 120ms ease, color 120ms ease;
-}
-.ide-topbar .topbar-action-btn:hover {
-	background: color-mix(in srgb, var(--heading) 7%, transparent);
-	color: var(--heading);
-}
-.ide-topbar .topbar-action-btn.active {
-	background: color-mix(in srgb, var(--heading) 8%, transparent);
-	color: var(--heading);
-	border-color: transparent;
-	box-shadow: none;
-}
-.ide-topbar .topbar-action-btn svg {
-	width: 13.5px;
-	height: 13.5px;
-	flex: none;
-}
-.ide-topbar .topbar-badge {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	min-width: 17px;
-	height: 17px;
-	padding: 0 5px;
-	border-radius: var(--r-sm);
-	background: color-mix(in srgb, var(--heading) 7%, transparent);
-	color: var(--text-dim);
-	font: 500 11px/1 var(--mono);
-	font-variant-numeric: tabular-nums;
-}
-:root[data-appearance="dark"] .ide-topbar .topbar-badge {
-	background: color-mix(in srgb, var(--heading) 10%, transparent);
-	color: var(--text-dim);
 }
 .ide-body {
 	display: flex;
@@ -12116,7 +12008,7 @@ main.main, .wiki-assistant .main {
 	flex: 1 1 0px;
 	min-width: 0;
 	min-height: 0;
-	padding: 0 0 8px 4px;
+	padding: 0 0 8px 8px;
 	display: flex;
 	flex-direction: column;
 	overflow: hidden;
@@ -12137,6 +12029,327 @@ main.main, .wiki-assistant .main {
 	background: var(--island-surface);
 	box-shadow: var(--island-shadow);
 }
+.winc-editor-body {
+	display: flex;
+	flex-direction: column;
+	flex: 1 1 0px;
+	min-height: 0;
+	min-width: 0;
+	overflow: hidden;
+}
+
+/* Middle Card 38px Header (Multi-Tab Strip + Nav Arrows + Right Actions) */
+.ide-shell .ide-topbar.ide-editor-header {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex: none;
+	height: var(--winc-header-h);
+	min-height: var(--winc-header-h);
+	max-height: var(--winc-header-h);
+	box-sizing: border-box;
+	padding: 0 8px;
+	border-bottom: 1px solid var(--island-gutter-border);
+	background: var(--island-surface);
+}
+.ide-editor-header .winc-editor-nav,
+.winc-nav-arrows {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	flex: none;
+}
+.ide-editor-header .icon-btn,
+.winc-terminal-header .icon-btn {
+	display: inline-grid;
+	place-items: center;
+	width: 26px;
+	height: 26px;
+	min-width: 26px;
+	min-height: 26px;
+	padding: 0;
+	border: 0;
+	border-radius: var(--r-sm);
+	background: transparent;
+	color: var(--text-dim);
+	cursor: pointer;
+	transition: background-color 120ms ease, color 120ms ease;
+}
+.ide-editor-header .icon-btn:hover:not(:disabled),
+.winc-terminal-header .icon-btn:hover:not(:disabled) {
+	background: var(--winc-tab-hover);
+	color: var(--heading);
+}
+.ide-editor-header .icon-btn:disabled,
+.winc-terminal-header .icon-btn:disabled {
+	opacity: 0.35;
+	cursor: default;
+}
+.ide-editor-header .icon-btn svg,
+.winc-terminal-header .icon-btn svg {
+	width: 14px;
+	height: 14px;
+}
+
+/* Shared winc Multi-Tab Strip (Editor & Terminal Cards) */
+.winc-tabs-strip {
+	display: flex;
+	align-items: center;
+	gap: 3px;
+	flex: 1 1 0px;
+	min-width: 0;
+	height: 100%;
+	overflow-x: auto;
+	overflow-y: hidden;
+	scrollbar-width: none;
+}
+.winc-tabs-strip::-webkit-scrollbar {
+	display: none;
+}
+.winc-tab {
+	display: inline-flex;
+	align-items: center;
+	flex: 0 1 auto;
+	max-width: 200px;
+	min-width: 0;
+	height: 26px;
+	padding: 0 4px 0 8px;
+	gap: 2px;
+	border-radius: var(--r-sm);
+	background: transparent;
+	color: var(--text-dim);
+	transition: background-color 120ms ease, color 120ms ease;
+}
+.winc-tab:hover {
+	background: var(--winc-tab-hover);
+	color: var(--heading);
+}
+.winc-tab.is-active {
+	background: var(--winc-tab-active);
+	color: var(--heading);
+}
+.winc-tab-main {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+	height: 100%;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: inherit;
+	font: 500 12.5px/1 var(--sans);
+	cursor: pointer;
+}
+.winc-tab.is-active .winc-tab-main {
+	color: var(--heading);
+}
+.winc-tab-main .tree-entry-icon,
+.winc-tab-review-icon,
+.winc-term-tab-icon {
+	width: 14px;
+	height: 14px;
+	flex: none;
+}
+.winc-tab-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.winc-tab-dirty {
+	flex: none;
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--winc-git-mod);
+}
+.winc-tab-close {
+	display: inline-grid;
+	place-items: center;
+	flex: none;
+	width: 18px;
+	height: 18px;
+	padding: 0;
+	border: 0;
+	border-radius: var(--r-sm);
+	background: transparent;
+	color: var(--text-faint);
+	opacity: 0;
+	cursor: pointer;
+	transition: opacity 100ms ease, background-color 100ms ease, color 100ms ease;
+}
+.winc-tab.is-active .winc-tab-close,
+.winc-tab:hover .winc-tab-close,
+.winc-tab:focus-within .winc-tab-close {
+	opacity: 1;
+}
+.winc-tab-close:hover {
+	background: color-mix(in srgb, var(--heading) 10%, transparent);
+	color: var(--heading);
+}
+.winc-tab-close svg {
+	width: 12px;
+	height: 12px;
+}
+.winc-tab-add {
+	flex: none;
+}
+
+/* Right-aligned portaled FilePreview actions inside Editor Card header */
+.ide-topbar .topbar-file-slot.winc-editor-actions {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	flex: none;
+	height: 100%;
+	padding-inline: 0;
+	border: 0;
+	background: transparent;
+}
+.ide-topbar .topbar-file-slot.winc-editor-actions::before,
+.ide-topbar .topbar-file-slot.winc-editor-actions::after {
+	display: none;
+}
+.ide-topbar .fp-title-row-inline.winc-actions-only {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	flex: none;
+	height: 100%;
+	min-height: 0;
+	padding: 0;
+	border: 0;
+	background: transparent;
+}
+.ide-topbar .fp-title-row-inline .fp-header-status {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	font: 400 12px/18px var(--sans);
+	color: var(--text-dim);
+	white-space: nowrap;
+}
+.ide-topbar .fp-title-row-inline .fp-header-status time {
+	display: none;
+}
+.ide-topbar .fp-title-row-inline .fp-header-actions {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	flex: none;
+}
+.ide-topbar .fp-title-row-inline :is(.fp-header-action, .wiki-outline-toggle) {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+	width: 26px;
+	height: 26px;
+	min-width: 26px;
+	min-height: 26px;
+	padding: 0;
+	border: 0;
+	border-radius: var(--r-sm);
+	background: transparent;
+	color: var(--text-dim);
+	font: 500 12.5px/1 var(--sans);
+	cursor: pointer;
+	transition: background-color 120ms ease, color 120ms ease;
+}
+.ide-topbar .fp-title-row-inline .fp-header-action span {
+	display: none;
+}
+.ide-topbar .fp-title-row-inline :is(.fp-header-action, .wiki-outline-toggle, .fp-more > summary) svg {
+	width: 14px;
+	height: 14px;
+	flex: none;
+}
+.ide-topbar .fp-title-row-inline :is(.fp-header-action, .wiki-outline-toggle):hover:not(:disabled) {
+	background: var(--winc-tab-hover);
+	color: var(--heading);
+}
+.ide-topbar .fp-title-row-inline :is(.fp-header-action.active, .fp-header-action[aria-pressed="true"], .wiki-outline-toggle[aria-expanded="true"]) {
+	background: var(--winc-tab-active);
+	color: var(--heading);
+}
+.ide-topbar .fp-title-row-inline .fp-more {
+	position: relative;
+}
+.ide-topbar .fp-title-row-inline .fp-more > summary {
+	display: inline-grid;
+	place-items: center;
+	width: 26px;
+	height: 26px;
+	min-height: 26px;
+	padding: 0;
+	border: 0;
+	border-radius: var(--r-sm);
+	background: transparent;
+	color: var(--text-dim);
+	cursor: pointer;
+	transition: background-color 120ms ease, color 120ms ease;
+}
+.ide-topbar .fp-title-row-inline .fp-more > summary:hover,
+.ide-topbar .fp-title-row-inline .fp-more[open] > summary {
+	background: var(--winc-tab-active);
+	color: var(--heading);
+}
+.ide-topbar .fp-title-row-inline .fp-more-actions {
+	top: calc(100% + 7px);
+	bottom: auto;
+	right: 0;
+	z-index: 60;
+	width: 240px;
+	max-height: calc(100dvh - 80px);
+	overflow: auto;
+	overscroll-behavior: contain;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 2px;
+	padding: 7px;
+	border-color: var(--island-border);
+	background: var(--island-surface);
+}
+.ide-topbar .fp-title-row-inline .fp-more-actions .btn {
+	display: flex;
+	align-items: center;
+	gap: 9px;
+	min-height: 32px;
+	font: 13px var(--sans);
+}
+.ide-topbar .fp-title-row-inline .fp-more-actions svg {
+	width: 14px;
+	height: 14px;
+	color: var(--text-dim);
+}
+.ide-topbar .fp-title-row-inline .fp-header-save {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 5px;
+	height: 24px;
+	min-height: 24px;
+	padding: 0 9px;
+	margin-inline: 2px;
+	border: 1px solid color-mix(in srgb, var(--winc-git-mod) 36%, transparent);
+	border-radius: var(--r-sm);
+	background: var(--winc-tree-selected);
+	color: var(--winc-git-mod);
+	font: 500 12px/1 var(--sans);
+	cursor: pointer;
+	transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.ide-topbar .fp-title-row-inline .fp-header-save:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--winc-git-mod) 16%, var(--island-surface));
+	border-color: color-mix(in srgb, var(--winc-git-mod) 56%, transparent);
+}
+.ide-topbar .fp-title-row-inline .fp-header-save:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
 .ide-body .code-workspace.design-workspace {
 	padding-bottom: 0;
 }
@@ -12205,7 +12418,7 @@ main.main, .wiki-assistant .main {
 	flex-direction: column;
 	border-left: 0;
 	background: transparent;
-	overflow: hidden;
+	overflow: visible;
 }
 .ide-workbench-root > .notices {
 	position: fixed;
@@ -12230,9 +12443,21 @@ main.main, .wiki-assistant .main {
 	background: var(--island-surface);
 	box-shadow: var(--shadow-floating);
 }
-.ide-workbench-root > .statusbar {
+
+/* winc Bottom Full-Width Status Bar */
+.ide-workbench-root > .statusbar.winc-statusbar {
+	position: relative;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex: none;
+	height: 28px;
+	min-height: 28px;
+	padding: 0 12px;
 	border-top: 0;
 	background: var(--island-canvas);
+	color: var(--text-dim);
+	font: 400 12px/1 var(--sans);
 }
 .ide-workbench-root > .statusbar > .conn-dot.ok {
 	display: none;
@@ -12240,58 +12465,122 @@ main.main, .wiki-assistant .main {
 .ide-workbench-root > .statusbar .status-spacer {
 	flex: 1 1 auto;
 }
+.status-project-label {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--heading);
+	font: 500 12px/1 var(--sans);
+}
+.status-project-glyph {
+	font: 600 12.5px/1 var(--mono);
+	color: var(--text-dim);
+}
+.status-git-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	height: 22px;
+	padding: 0 7px;
+	border: 0;
+	border-radius: var(--r-sm);
+	background: transparent;
+	color: var(--text-dim);
+	font: 400 12px/1 var(--sans);
+	cursor: pointer;
+	transition: background-color 120ms ease, color 120ms ease;
+}
+.status-git-btn:hover,
+.status-git-btn.active {
+	background: var(--cream-hover);
+	color: var(--heading);
+}
+.status-git-btn svg {
+	width: 13px;
+	height: 13px;
+	flex: none;
+}
+.status-git-count {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 16px;
+	height: 16px;
+	padding: 0 4px;
+	border-radius: var(--r-sm);
+	background: var(--winc-tree-selected);
+	color: var(--winc-git-mod);
+	font: 600 10.5px/1 var(--mono);
+	font-variant-numeric: tabular-nums;
+}
+.status-icon-btn {
+	display: inline-grid;
+	place-items: center;
+	width: 22px;
+	height: 22px;
+	padding: 0;
+	border: 0;
+	border-radius: var(--r-sm);
+	background: transparent;
+	color: var(--text-dim);
+	cursor: pointer;
+	transition: background-color 120ms ease, color 120ms ease;
+}
+.status-icon-btn:hover,
+.status-icon-btn.active {
+	background: var(--cream-hover);
+	color: var(--heading);
+}
+.status-icon-btn svg {
+	width: 13.5px;
+	height: 13.5px;
+}
 
 /* Electron Desktop (macOS hidden titlebar traffic lights at x:18..70 y:17..29 & Win32 custom controls) */
-html:is(.lite-desktop-darwin, .lite-desktop-win32) .ide-workbench-root .ide-shell .ide-topbar {
-	height: 46px;
-	min-height: 46px;
-	max-height: 46px;
-	padding: 0 10px 0 4px;
-	-webkit-app-region: drag;
-	app-region: drag;
+html:is(.lite-desktop-darwin, .lite-desktop-win32) {
+	--winc-header-h: 42px;
 }
-html:is(.lite-desktop-darwin, .lite-desktop-win32) .ide-workbench-root .ide-shell .ide-topbar :is(button, a, input, select, summary, .fp-more-actions, .workspace-picker) {
-	-webkit-app-region: no-drag;
-	app-region: no-drag;
-}
-html:is(.lite-desktop-darwin, .lite-desktop-win32) .ide-workbench-root .ide-shell .ide-topbar .project-panel-toggle {
+html:is(.lite-desktop-darwin, .lite-desktop-win32) .design-workspace.ide-workbench-root .project-panel-toggle {
 	position: static;
 	left: auto;
 	top: auto;
 	z-index: auto;
-	width: 28px;
-	height: 28px;
-	min-width: 28px;
+	width: 26px;
+	height: 26px;
+	min-width: 26px;
+	min-height: 26px;
 	border: 0;
 	border-radius: var(--r-sm);
 }
-html:is(.lite-desktop-darwin, .lite-desktop-win32) .ide-workbench-root .ide-shell .compact-workspace-switcher {
-	height: 46px;
-	padding-left: 78px;
+html:is(.lite-desktop-darwin, .lite-desktop-win32) .design-workspace.ide-workbench-root .winc-left-header,
+html:is(.lite-desktop-darwin, .lite-desktop-win32) .design-workspace.ide-workbench-root .topbar.ide-editor-header,
+html:is(.lite-desktop-darwin, .lite-desktop-win32) .design-workspace.ide-workbench-root .winc-terminal-header {
 	-webkit-app-region: drag;
 	app-region: drag;
 }
-html:is(.lite-desktop-darwin, .lite-desktop-win32) .ide-workbench-root .ide-shell .compact-workspace-switcher :is(button, input, .workspace-picker) {
+html:is(.lite-desktop-darwin, .lite-desktop-win32) .design-workspace.ide-workbench-root :is(.winc-left-header, .ide-editor-header, .winc-terminal-header) :is(button, a, input, select, summary, .fp-more-actions, .winc-tab) {
 	-webkit-app-region: no-drag;
 	app-region: no-drag;
 }
-html:is(.lite-desktop-darwin, .lite-desktop-win32) .ide-workbench-root .ide-shell > .drawer-left > .compact-navigation.directory-collapsed .global-navigation {
-	padding-top: 46px;
+html:is(.lite-desktop-darwin, .lite-desktop-win32) .design-workspace.ide-workbench-root .winc-left-header {
+	padding-left: 78px;
 }
-html:is(.lite-desktop-darwin, .lite-desktop-win32) .ide-workbench-root .ide-shell .compact-navigation.directory-collapsed .compact-workspace-switcher {
-	height: 36px;
-	padding-left: 0;
-	-webkit-app-region: no-drag;
-	app-region: no-drag;
+html:is(.lite-desktop-darwin, .lite-desktop-win32) .design-workspace.ide-workbench-root .topbar.ide-editor-header,
+html:is(.lite-desktop-darwin, .lite-desktop-win32) .design-workspace.ide-workbench-root .topbar.ide-editor-header:not(:has(.project-panel-toggle)) {
+	padding-left: 8px;
 }
-html:is(.lite-desktop-darwin, .lite-desktop-win32) .ide-workbench-root .ide-shell:has(> .drawer-left > .compact-navigation.directory-collapsed) .ide-topbar {
-	padding-left: 30px;
+html:is(.lite-desktop-darwin, .lite-desktop-win32) .design-workspace.ide-workbench-root .ide-shell > .drawer-left > .compact-navigation.directory-collapsed .global-navigation.winc-left-card,
+html:is(.lite-desktop-darwin, .lite-desktop-win32) .design-workspace.ide-workbench-root .ide-shell > .drawer-left > .compact-navigation.directory-collapsed .global-navigation.winc-left-card:has(.sidebar-files-section) {
+	padding-top: 44px;
 }
-html:is(.lite-desktop-darwin, .lite-desktop-win32) .ide-workbench-root .ide-shell:has(> .drawer-left[data-fluid-drawer="overlay"]) .ide-topbar {
+html:is(.lite-desktop-darwin, .lite-desktop-win32) .design-workspace.ide-workbench-root .ide-shell:has(> .drawer-left > .compact-navigation.directory-collapsed) .topbar.ide-editor-header {
+	padding-left: 24px;
+}
+html:is(.lite-desktop-darwin, .lite-desktop-win32) .design-workspace.ide-workbench-root .ide-shell:has(> .drawer-left[data-fluid-drawer="overlay"]) .topbar.ide-editor-header {
 	padding-left: 86px;
 }
 
-/* Snowy Winter Terminal Pane — floating island matching Explorer & Editor cards */
+/* Right Card — Snowy Winter Scene + winc 38px Multi-Terminal Header + Pure-White Light Surface */
 .snowy-terminal-pane {
 	display: flex;
 	flex-direction: column;
@@ -12300,7 +12589,7 @@ html:is(.lite-desktop-darwin, .lite-desktop-win32) .ide-workbench-root .ide-shel
 	min-width: 0;
 	padding: 0 8px 8px 0;
 	background: transparent;
-	overflow: hidden;
+	overflow: visible;
 }
 .snowy-terminal-stage {
 	position: relative;
@@ -12309,63 +12598,17 @@ html:is(.lite-desktop-darwin, .lite-desktop-win32) .ide-workbench-root .ide-shel
 	flex: 1 1 0px;
 	min-height: 0;
 	min-width: 0;
-	padding-top: 6px;
+	padding-top: 0;
 }
 .ide-terminal-resizer:focus-visible {
 	outline: 2px solid var(--accent);
 	outline-offset: -2px;
-}
-.ide-terminal-resizer:focus-visible::before {
-	background: var(--accent);
 }
 .ide-shell .panel-files .panel-body,
 .git-history-list,
 .git-history-diff,
 .cs-results {
 	overscroll-behavior: contain;
-}
-.ide-shell .panel-files .panel-body {
-	padding: 8px 6px;
-}
-:root .ide-shell .compact-navigation .workspace-file-panel .tree-root-row > .tree-root.project-item {
-	padding-right: 6px;
-}
-:root .ide-shell .compact-navigation .workspace-file-panel .tree-root-row:is(:hover, :focus-within) > .tree-root.project-item.active,
-:root .ide-shell .compact-navigation .workspace-file-panel .tree-root-row:has(.tree-root-actions.is-open) > .tree-root.project-item.active {
-	padding-right: 78px;
-}
-.ide-shell .panel-files .tree-root-actions {
-	position: absolute;
-	top: 50%;
-	right: 2px;
-	transform: translateY(-50%);
-	display: inline-flex;
-	align-items: center;
-	gap: 1px;
-	opacity: 0;
-	pointer-events: none;
-	transition: opacity 120ms ease;
-}
-.ide-shell .panel-files .tree-root-row:is(:hover, :focus-within) .tree-root-actions,
-.ide-shell .panel-files .tree-root-actions.is-open {
-	opacity: 1;
-	pointer-events: auto;
-}
-@media (hover: none) {
-	:root .ide-shell .compact-navigation .workspace-file-panel .tree-root-row > .tree-root.project-item.active {
-		padding-right: 78px;
-	}
-	.ide-shell .panel-files .tree-root-actions {
-		opacity: 1;
-		pointer-events: auto;
-	}
-}
-.ide-shell .panel-files .tree-root-actions .tree-menu-trigger {
-	width: 24px;
-	height: 24px;
-	min-width: 24px;
-	min-height: 24px;
-	padding: 0;
 }
 .snowy-terminal-frame {
 	position: relative;
@@ -12388,13 +12631,31 @@ html:is(.lite-desktop-darwin, .lite-desktop-win32) .ide-workbench-root .ide-shel
 	min-height: 0;
 	min-width: 0;
 	border-radius: var(--r-lg);
-	border: 1px solid color-mix(in srgb, var(--winter-ice) 16%, var(--island-border));
+	border: 1px solid var(--island-border);
 	background: var(--island-surface);
 	box-shadow: var(--island-shadow);
 	overflow: hidden;
 }
-:root[data-appearance="dark"] .snowy-terminal-card {
-	border-color: color-mix(in srgb, var(--winter-ice) 22%, var(--island-border));
+.winc-terminal-header {
+	position: relative;
+	z-index: 2;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex: none;
+	height: var(--winc-header-h);
+	min-height: var(--winc-header-h);
+	max-height: var(--winc-header-h);
+	padding: 0 8px;
+	border-bottom: 1px solid var(--island-gutter-border);
+	background: var(--island-surface);
+	box-sizing: border-box;
+}
+.winc-terminal-collapse-btn {
+	flex: none;
+}
+.winc-terminal-collapse-btn svg {
+	transform: scaleX(-1);
 }
 .snowy-terminal-scene {
 	position: absolute;
@@ -12402,6 +12663,7 @@ html:is(.lite-desktop-darwin, .lite-desktop-win32) .ide-workbench-root .ide-shel
 	pointer-events: none;
 	z-index: 3;
 	border-radius: inherit;
+	opacity: 0.72;
 }
 .snowy-terminal-scene canvas {
 	position: absolute;
@@ -12417,35 +12679,60 @@ html:is(.lite-desktop-darwin, .lite-desktop-win32) .ide-workbench-root .ide-shel
 	min-width: 0;
 	display: flex;
 	flex-direction: column;
-	padding: 12px 14px;
-	border-radius: var(--r-md);
+	padding: 10px 14px 12px;
+	border-radius: 0;
 	overflow: hidden;
-	background: var(--bg-elev);
-	--term-bg: var(--bg-elev);
-	--term-fg: var(--text);
-	--term-cursor: var(--winter-pine);
-	--term-cursor-accent: var(--bg-elev);
-	--term-selection: color-mix(in srgb, var(--winter-snow) 45%, transparent);
+	background: var(--island-surface);
+	--term-bg: var(--island-surface);
+	--term-fg: var(--winc-term-fg);
+	--term-cursor: var(--winc-term-cursor);
+	--term-cursor-accent: var(--island-surface);
+	--term-selection: var(--winc-tree-selected);
+	--term-black: var(--console-light-black);
+	--term-red: var(--console-light-red);
+	--term-green: var(--console-light-green);
+	--term-yellow: var(--console-light-yellow);
+	--term-blue: var(--console-light-blue);
+	--term-magenta: var(--console-light-magenta);
+	--term-cyan: var(--console-light-cyan);
+	--term-white: var(--console-light-white);
+	--term-bright-black: var(--console-light-bright-black);
+	--term-bright-red: var(--console-light-bright-red);
+	--term-bright-green: var(--console-light-bright-green);
+	--term-bright-yellow: var(--console-light-bright-yellow);
+	--term-bright-blue: var(--console-light-bright-blue);
+	--term-bright-magenta: var(--console-light-bright-magenta);
+	--term-bright-cyan: var(--console-light-bright-cyan);
+	--term-bright-white: var(--console-light-bright-white);
+}
+:root[data-appearance="dark"] .snowy-terminal-body {
 	--term-black: var(--heading);
 	--term-red: var(--red);
 	--term-green: var(--green);
-	--term-yellow: var(--yellow-fg);
+	--term-yellow: var(--yellow);
 	--term-blue: var(--accent);
 	--term-magenta: var(--waiting-coral);
-	--term-cyan: var(--winter-pine);
-	--term-white: var(--text-dim);
+	--term-cyan: var(--winter-frost);
+	--term-white: var(--text);
 	--term-bright-black: var(--text-dim);
 	--term-bright-red: var(--red);
 	--term-bright-green: var(--green);
-	--term-bright-yellow: var(--yellow-fg);
+	--term-bright-yellow: var(--yellow);
 	--term-bright-blue: var(--accent);
 	--term-bright-magenta: var(--waiting-coral);
 	--term-bright-cyan: var(--winter-ice);
 	--term-bright-white: var(--heading);
 }
-:root[data-appearance="dark"] .snowy-terminal-body {
-	--term-cursor: var(--winter-frost);
-	--term-selection: color-mix(in srgb, var(--winter-ice) 32%, transparent);
+@media (max-width: 640px) {
+	.ide-shell .ide-topbar.ide-editor-header {
+		padding: 0 6px;
+		gap: 4px;
+	}
+	.ide-editor-header .winc-nav-arrows,
+	.ide-topbar .fp-title-row-inline .fp-header-action,
+	.ide-topbar .fp-title-row-inline .fp-lsp-status {
+		display: none;
+	}
 }
 .snowy-terminal-body .term-xterm {
 	flex: 1 1 0px;

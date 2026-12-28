@@ -1,5 +1,5 @@
 import { type CSSProperties, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { FiTerminal } from "react-icons/fi";
+import { FiArrowLeft, FiArrowRight, FiPlus, FiSidebar, FiTerminal, FiX } from "react-icons/fi";
 import { APPEARANCE_EVENT, getSceneMode } from "../appearance";
 import { THEME_CHANGE_EVENT } from "../theme";
 import { makeWinterScene, SNOW_CAP_SKY } from "../winter-art";
@@ -18,7 +18,7 @@ function prepareCanvas(canvas: HTMLCanvasElement, width: number, height: number,
 }
 
 /** Pixel-art winter snowfall, snowdrift ridge, pine trees, and crystalline corner frost
- *  framing the terminal card (inspired by the winter snow theme, zero Pi branding). */
+ *  framing the terminal card. */
 const SnowyTerminalScene = memo(function SnowyTerminalScene() {
 	const host = useRef<HTMLDivElement>(null);
 	const [mode, setMode] = useState(getSceneMode);
@@ -118,6 +118,8 @@ const SnowyTerminalScene = memo(function SnowyTerminalScene() {
 
 export interface SnowyTerminalPaneProps {
 	active: boolean;
+	projectName: string;
+	onToggleTerminal?: () => void;
 	workbench: WorkbenchState;
 	send: (msg: ClientMessage) => boolean;
 	terminal: {
@@ -131,18 +133,29 @@ export interface SnowyTerminalPaneProps {
 	};
 }
 
-/** Single-pane minimalist interactive shell framed in the snowy winter scene.
- *  Automatically attaches to (or spawns) one live PTY per workspace directory. */
-export function SnowyTerminalPane({ active, workbench, send, terminal }: SnowyTerminalPaneProps) {
+/** winc-style multi-terminal interactive shell framed in the snowy winter scene.
+ *  Automatically attaches to (or spawns) a live PTY per workspace directory and supports `+` multi-tabs. */
+export function SnowyTerminalPane({ active, projectName, onToggleTerminal, workbench, send, terminal }: SnowyTerminalPaneProps) {
 	const t = useT();
 	const cwd = workbench.state?.cwd ?? "";
 	const workspaceId = workbench.state?.workspaceId ?? null;
 	const autoSpawnedFor = useRef<string | null>(null);
+	const [activeTerminalId, setActiveTerminalId] = useState<string | null>(null);
 
 	const workspaceTerminals = workspaceId
 		? workbench.terminals.filter((item) => item.workspaceId === workspaceId)
 		: [];
-	const current = workspaceTerminals.find((item) => item.running) ?? workspaceTerminals.at(-1) ?? null;
+	const selected = workspaceTerminals.find((item) => item.id === activeTerminalId) ?? null;
+	const current = selected ?? workspaceTerminals.find((item) => item.running) ?? workspaceTerminals.at(-1) ?? null;
+	const currentIndex = current ? workspaceTerminals.findIndex((item) => item.id === current.id) : -1;
+
+	useEffect(() => {
+		if (current && current.id !== activeTerminalId) {
+			setActiveTerminalId(current.id);
+		} else if (!current && activeTerminalId !== null) {
+			setActiveTerminalId(null);
+		}
+	}, [current?.id, activeTerminalId]);
 
 	// Auto-spawn a single shell for the active workspace once server terminal_list has arrived.
 	useEffect(() => {
@@ -153,18 +166,53 @@ export function SnowyTerminalPane({ active, workbench, send, terminal }: SnowyTe
 		}
 		if (autoSpawnedFor.current === workspaceId) return;
 		autoSpawnedFor.current = workspaceId;
+		const id = randomUuid();
+		setActiveTerminalId(id);
 		terminal.create({
-			id: randomUuid(),
+			id,
 			workspaceId,
 			cwd,
-			title: t("terminal"),
+			title: projectName || t("terminal"),
 			cols: 80,
 			rows: 24,
 			running: true,
 			exitCode: null,
 			createShell: true,
 		});
-	}, [active, workbench.ready, workbench.terminalsLoaded, workspaceId, cwd, workspaceTerminals.length, terminal, t]);
+	}, [active, workbench.ready, workbench.terminalsLoaded, workspaceId, cwd, workspaceTerminals.length, terminal, projectName, t]);
+
+	const createNewTerminal = () => {
+		if (!workbench.ready || !workspaceId || !cwd) return;
+		const id = randomUuid();
+		setActiveTerminalId(id);
+		terminal.create({
+			id,
+			workspaceId,
+			cwd,
+			title: projectName || t("terminal"),
+			cols: 80,
+			rows: 24,
+			running: true,
+			exitCode: null,
+			createShell: true,
+		});
+	};
+
+	const closeTerminalTab = (id: string) => {
+		if (workspaceTerminals.length <= 1) {
+			// Respawn a clean shell if closing the last terminal tab.
+			autoSpawnedFor.current = null;
+		}
+		terminal.close(id);
+	};
+
+	const stepTerminal = (delta: -1 | 1) => {
+		if (workspaceTerminals.length <= 1 || currentIndex < 0) return;
+		const nextIdx = (currentIndex + delta + workspaceTerminals.length) % workspaceTerminals.length;
+		setActiveTerminalId(workspaceTerminals[nextIdx].id);
+	};
+
+	const displayBase = projectName || t("terminal");
 
 	return (
 		<section
@@ -176,6 +224,87 @@ export function SnowyTerminalPane({ active, workbench, send, terminal }: SnowyTe
 				<div className="snowy-terminal-frame">
 					<SnowyTerminalScene />
 					<div className="snowy-terminal-card">
+						<header className="winc-terminal-header">
+							<div className="winc-nav-arrows" role="group" aria-label={t("terminal")}>
+								<button
+									type="button"
+									className="icon-btn winc-term-nav-btn"
+									disabled={workspaceTerminals.length <= 1}
+									aria-label={t("prevTerminal")}
+									title={t("prevTerminal")}
+									onClick={() => stepTerminal(-1)}
+								>
+									<FiArrowLeft aria-hidden="true" />
+								</button>
+								<button
+									type="button"
+									className="icon-btn winc-term-nav-btn"
+									disabled={workspaceTerminals.length <= 1}
+									aria-label={t("nextTerminal")}
+									title={t("nextTerminal")}
+									onClick={() => stepTerminal(1)}
+								>
+									<FiArrowRight aria-hidden="true" />
+								</button>
+							</div>
+							<div className="winc-tabs-strip winc-term-tabs" role="tablist" aria-label={t("builtinTerminal")}>
+								{workspaceTerminals.map((item, idx) => {
+									const isActive = item.id === current?.id;
+									const label = workspaceTerminals.length > 1 ? `${displayBase} · ${idx + 1}` : displayBase;
+									return (
+										<div
+											key={item.id}
+											role="tab"
+											aria-selected={isActive}
+											className={`winc-tab winc-term-tab${isActive ? " is-active" : ""}`}
+											title={item.cwd}
+										>
+											<button
+												type="button"
+												className="winc-tab-main"
+												onClick={() => setActiveTerminalId(item.id)}
+											>
+												<FiTerminal className="winc-term-tab-icon" aria-hidden="true" />
+												<span className="winc-tab-name">{label}</span>
+											</button>
+											<button
+												type="button"
+												className="winc-tab-close"
+												aria-label={`${t("closeTerminal")} · ${label}`}
+												title={t("closeTerminal")}
+												onClick={(event) => {
+													event.stopPropagation();
+													closeTerminalTab(item.id);
+												}}
+											>
+												<FiX aria-hidden="true" />
+											</button>
+										</div>
+									);
+								})}
+								<button
+									type="button"
+									className="icon-btn winc-tab-add winc-term-add-btn"
+									disabled={!workbench.ready || !workspaceId || !cwd}
+									aria-label={t("newTerminal")}
+									title={t("newTerminal")}
+									onClick={createNewTerminal}
+								>
+									<FiPlus aria-hidden="true" />
+								</button>
+							</div>
+							{onToggleTerminal && (
+								<button
+									type="button"
+									className="icon-btn winc-terminal-collapse-btn"
+									aria-label={t("hideTerminal")}
+									title={t("hideTerminal")}
+									onClick={onToggleTerminal}
+								>
+									<FiSidebar aria-hidden="true" />
+								</button>
+							)}
+						</header>
 						<div
 							className="snowy-terminal-body"
 							onKeyDown={(event) => {

@@ -3,10 +3,14 @@ import { createPortal } from "react-dom";
 import {
 	FiCheck,
 	FiChevronDown,
+	FiCopy,
+	FiGitBranch,
 	FiMoreHorizontal,
 	FiFolder,
 	FiFolderMinus,
 	FiEdit2,
+	FiSearch,
+	FiSidebar,
 } from "react-icons/fi";
 import { LuBookPlus, LuFolderPlus } from "react-icons/lu";
 import type {
@@ -86,10 +90,25 @@ function LpMenuPopover({ menuKey, className = "", children, point }: { menuKey: 
 	);
 }
 
+function workspaceInitials(name?: string): string {
+	const clean = (name ?? "").trim();
+	if (!clean) return "WS";
+	const parts = clean.split(/[\s._-]+/).filter(Boolean);
+	if (parts.length >= 2) {
+		return (parts[0][0] + parts[1][0]).toUpperCase();
+	}
+	return clean.slice(0, 2).toUpperCase();
+}
+
 interface LeftPanelProps {
 	directoryCollapsed: boolean;
 	onToggleDirectory: () => void;
-	renderFilesSection: (workspaceProjects: WorkspaceTreeProject[] | undefined) => ReactNode;
+	renderFilesSection: (workspaceProjects: WorkspaceTreeProject[] | undefined, toolbarHost: HTMLDivElement | null) => ReactNode;
+	reviewOpen: boolean;
+	changedCount: number;
+	onShowFiles: () => void;
+	onOpenSearch: () => void;
+	onToggleReview: () => void;
 	ready: boolean;
 	status: ConnStatus;
 	cwd: string;
@@ -112,6 +131,11 @@ export const LeftPanel = memo(function LeftPanel({
 	directoryCollapsed,
 	onToggleDirectory,
 	renderFilesSection,
+	reviewOpen,
+	changedCount,
+	onShowFiles,
+	onOpenSearch,
+	onToggleReview,
 	ready,
 	status,
 	cwd,
@@ -140,6 +164,7 @@ export const LeftPanel = memo(function LeftPanel({
 	const [contextMenuPoint, setContextMenuPoint] = useState<{ x: number; y: number }>();
 	const [confirmDel, setConfirmDel] = useState<string | null>(null);
 	const [picking, setPicking] = useState(false);
+	const [treeToolbarHost, setTreeToolbarHost] = useState<HTMLDivElement | null>(null);
 
 	const switcherRef = useRef<HTMLDivElement>(null);
 	const switcherButton = useRef<HTMLButtonElement>(null);
@@ -253,6 +278,10 @@ export const LeftPanel = memo(function LeftPanel({
 		Number(b.path === cwd) - Number(a.path === cwd) || a.path.localeCompare(b.path),
 	);
 
+	const activeBadgeText = workspaceInitials(selectedGroup?.name || projectName(cwd));
+	const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+	const searchTip = `${t("treeSearchFiles")} (${mac ? "⌘P" : "Ctrl+P"})`;
+
 	const workspaceSwitcherNode = (
 		<div className="compact-workspace-switcher" ref={switcherRef} onKeyDown={event => {
 			if (workspaceOpen && event.key === "Escape" && !event.nativeEvent.isComposing) {
@@ -276,7 +305,7 @@ export const LeftPanel = memo(function LeftPanel({
 				aria-label={selectedGroup ? `${t("desktopWorkspace")} · ${selectedGroup.name}` : t("workspaceSelect")}
 				aria-expanded={workspaceOpen} aria-haspopup="dialog"
 				onClick={() => { setGroupQuery(""); setWorkspaceOpen(value => !value); }}>
-				<WorkspaceBook />
+				<span className="winc-ws-badge" aria-hidden="true">{activeBadgeText}</span>
 				<small>{t("terminalWorkspace")}</small>
 				<span>{selectedGroup?.name ?? t("workspaceSelect")}</span>
 				<FiChevronDown aria-hidden="true" />
@@ -318,15 +347,74 @@ export const LeftPanel = memo(function LeftPanel({
 
 	return (
 		<aside className={`panel panel-left workspace-navigation compact-navigation ${directoryCollapsed ? "directory-collapsed" : ""}`}>
-			<div className="global-navigation">
-				<div className="workspace-actions" role="group" aria-label={t("quickActions")}>
+			<div className="global-navigation winc-left-card">
+				{!directoryCollapsed && (
+					<div className="winc-left-header">
+						<button
+							type="button"
+							className="icon-btn project-panel-toggle"
+							aria-expanded={!directoryCollapsed}
+							aria-label={t("collapseProjects")}
+							title={t("collapseProjects")}
+							onClick={onToggleDirectory}
+						>
+							<FiSidebar aria-hidden="true" />
+						</button>
+						<div className="winc-left-header-spacer" />
+						<div className="winc-left-tabs" role="group" aria-label={t("quickActions")}>
+							<button
+								type="button"
+								className={`winc-left-tab-btn${!reviewOpen ? " active" : ""}`}
+								aria-pressed={!reviewOpen}
+								aria-label={t("workspaceFiles")}
+								title={t("workspaceFiles")}
+								onClick={onShowFiles}
+							>
+								<FiCopy aria-hidden="true" />
+							</button>
+							<button
+								type="button"
+								className="winc-left-tab-btn topbar-search-btn"
+								aria-label={searchTip}
+								title={searchTip}
+								onClick={onOpenSearch}
+							>
+								<FiSearch aria-hidden="true" />
+							</button>
+							<button
+								type="button"
+								className={`winc-left-tab-btn winc-left-scm-btn${reviewOpen ? " active" : ""}`}
+								aria-pressed={reviewOpen}
+								aria-label={t("topbarChanges")}
+								title={changedCount > 0 ? `${t("topbarChanges")} (${changedCount})` : t("topbarChanges")}
+								onClick={onToggleReview}
+							>
+								<FiGitBranch aria-hidden="true" />
+								{changedCount > 0 && <span className="winc-scm-dot" aria-hidden="true" />}
+							</button>
+						</div>
+					</div>
+				)}
+				<div className="workspace-actions winc-workspace-row" role="group" aria-label={t("quickActions")}>
 					{workspaceSwitcherNode}
+					{!directoryCollapsed && <div ref={setTreeToolbarHost} className="winc-tree-toolbar-host" />}
 				</div>
 				{workspaceError && <p className="workspace-group-error" role="alert">{workspaceError}</p>}
 
 				<button type="button" className="compact-project-shortcut" title={t("expandProjects")} aria-label={t("expandProjects")} onClick={onToggleDirectory}>
 					<FiFolder aria-hidden="true" />
 				</button>
+				{directoryCollapsed && (
+					<div className="winc-rail-actions">
+						<button type="button" className="winc-rail-btn topbar-search-btn" title={searchTip} aria-label={searchTip} onClick={onOpenSearch}>
+							<FiSearch aria-hidden="true" />
+						</button>
+						<button type="button" className={`winc-rail-btn winc-left-scm-btn${reviewOpen ? " active" : ""}`} title={t("topbarChanges")} aria-label={t("topbarChanges")} aria-pressed={reviewOpen} onClick={onToggleReview}>
+							<FiGitBranch aria-hidden="true" />
+							{changedCount > 0 && <span className="winc-scm-dot" aria-hidden="true" />}
+						</button>
+					</div>
+				)}
 
 				<div className="sidebar-body">
 					{!selectedGroup && (
@@ -389,7 +477,7 @@ export const LeftPanel = memo(function LeftPanel({
 									</div>
 								) : null,
 							};
-						}) : undefined)}
+						}) : undefined, directoryCollapsed ? null : treeToolbarHost)}
 					</div>
 				</div>
 			</div>

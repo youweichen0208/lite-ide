@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
-import { FiEyeOff, FiChevronRight, FiMoreHorizontal, FiPlus, FiRefreshCw } from "react-icons/fi";
+import { createPortal } from "react-dom";
+import { FiChevronsUp, FiEye, FiEyeOff, FiChevronRight, FiFilePlus, FiMoreHorizontal, FiRefreshCw } from "react-icons/fi";
 import type { ClientMessage, FileEntry, FileListing, ScmFileEntry, ServerMessage } from "../types";
 import { useT } from "../i18n";
 import { workspaceFilePath } from "../workspace-file-path";
@@ -34,6 +35,7 @@ export interface FilesPanelProps {
 	send: (msg: ClientMessage) => boolean;
 	onPreview: (path: string, name: string) => void;
 	workspaceProjects?: WorkspaceTreeProject[];
+	toolbarHost?: HTMLDivElement | null;
 	footer?: ReactNode;
 }
 
@@ -51,6 +53,7 @@ export const FilesPanel = memo(function FilesPanel({
 	send,
 	onPreview,
 	workspaceProjects,
+	toolbarHost,
 	footer,
 }: FilesPanelProps) {
 	const t = useT();
@@ -63,13 +66,21 @@ export const FilesPanel = memo(function FilesPanel({
 	useEffect(() => setCreating(false), [cwd, active]);
 	const [directories, setDirectories] = useState<Record<string, FileListing>>({});
 	const [expanded, setExpanded] = useState<Set<string>>(new Set());
-	const fileBadges = useMemo(() => {
-		const map = new Map<string, "A" | "M">();
+	const { fileBadges, folderBadges } = useMemo(() => {
+		const filesMap = new Map<string, "A" | "M">();
+		const foldersMap = new Map<string, "A" | "M">();
 		for (const { path, x, y } of changed) {
 			if (x === "D" || y === "D") continue;
-			map.set(path, x === "A" || y === "A" || x === "?" ? "A" : "M");
+			const kind: "A" | "M" = x === "A" || y === "A" || x === "?" ? "A" : "M";
+			filesMap.set(path, kind);
+			const parts = path.split("/");
+			for (let i = 1; i < parts.length; i++) {
+				const dirPath = parts.slice(0, i).join("/");
+				const existing = foldersMap.get(dirPath);
+				if (!existing || kind === "M") foldersMap.set(dirPath, kind);
+			}
 		}
-		return map;
+		return { fileBadges: filesMap, folderBadges: foldersMap };
 	}, [changed]);
 	const [showHidden, setShowHidden] = useState(false);
 	const [controlsOpen, setControlsOpen] = useState(false);
@@ -169,6 +180,10 @@ export const FilesPanel = memo(function FilesPanel({
 		for (const path of expandedRef.current) request(path);
 	};
 
+	const collapseAll = () => {
+		setExpanded(new Set());
+	};
+
 	const toggle = (path: string) => {
 		setExpanded((previous) => {
 			const next = new Set(previous);
@@ -183,11 +198,12 @@ export const FilesPanel = memo(function FilesPanel({
 		const dir = entry.type === "dir";
 		const open = expanded.has(entry.path);
 		const changeKind = dir ? undefined : fileBadges.get(entry.path);
+		const folderChangeKind = dir ? folderBadges.get(entry.path) : undefined;
 		if (!showHidden && entry.name.startsWith(".")) return null;
 		const isCurrent = entry.path === currentPath;
 		const excluded = dir && isExcludedFolderName(entry.name);
 		return <div key={entry.path} role="treeitem" aria-selected={isCurrent} aria-expanded={dir ? open : undefined}>
-			<div className={`file-item ${dir ? "dir" : "file"}${excluded ? " is-excluded" : ""}`} style={{ paddingLeft: 4 + depth * 18 }}>
+			<div className={`file-item ${dir ? "dir" : "file"}${isCurrent ? " selected" : ""}${excluded ? " is-excluded" : ""}`} style={{ paddingLeft: 4 + depth * 16 }}>
 				<button
 					type="button"
 					ref={entry.path === revealPath ? reveal : undefined}
@@ -205,6 +221,7 @@ export const FilesPanel = memo(function FilesPanel({
 					{dir ? <FolderTreeIcon name={entry.name} /> : <FileTreeIcon name={entry.name} />}
 					<span className={dir ? "file-name" : "file-name-text"}>{entry.name}</span>
 				</button>
+				{folderChangeKind && <span className={`tree-folder-dot ${folderChangeKind.toLowerCase()}`} aria-hidden="true" title={folderChangeKind === "A" ? "Added" : "Modified"} />}
 				{changeKind && <span className={`tree-change-badge ${changeKind.toLowerCase()}`} title={changeKind === "A" ? "Added" : "Modified"}>{changeKind}</span>}
 			</div>
 			{dir && open && <div role="group">{directories[entry.path] ? renderDirectory(entry.path, depth + 1) : <div className="tree-loading">{t("loading")}</div>}</div>}
@@ -229,8 +246,32 @@ export const FilesPanel = memo(function FilesPanel({
 		return cwd ? [{ path: cwd, name: fallbackRootName, active: true, pending: false }] : [];
 	}, [workspaceProjects, cwd, fallbackRootName]);
 
+	const toolbarActions = (
+		<div className={`tree-root-actions winc-tree-actions${controlsOpen || creating ? " is-open" : ""}`}>
+			<button type="button" className="tree-menu-trigger" aria-label={t("newWorkspaceFile")} title={t("newWorkspaceFile")}
+				disabled={!cwd} onClick={() => setCreating(value => !value)}><FiFilePlus /></button>
+			<button type="button" className="tree-menu-trigger" aria-label={t("refreshWorkspaceFiles")} title={t("refreshWorkspaceFiles")}
+				onClick={refreshFiles}><FiRefreshCw /></button>
+			<button type="button" className="tree-menu-trigger" aria-label={t("collapseAllFolders")} title={t("collapseAllFolders")}
+				onClick={collapseAll}><FiChevronsUp /></button>
+			<button type="button" className={`tree-menu-trigger${showHidden ? " active" : ""}`} aria-label={t("showHiddenFiles")} title={t("showHiddenFiles")}
+				aria-pressed={showHidden} onClick={() => setShowHidden(value => !value)}>{showHidden ? <FiEye /> : <FiEyeOff />}</button>
+			<div className="tree-controls" ref={controlsRef}>
+				<button type="button" className="tree-menu-trigger" aria-label={t("more")} title={t("more")} aria-expanded={controlsOpen}
+					onClick={() => setControlsOpen(value => !value)}><FiMoreHorizontal /></button>
+				{controlsOpen && <div className="tree-controls-menu">
+					{onReview && <FileReview notRepo={notRepo} onOpen={() => { setControlsOpen(false); onReview(); }} />}
+					<button type="button" className="tree-hidden-toggle" role="switch" aria-checked={showHidden} onClick={() => setShowHidden(value => !value)}>
+						<span>{t("showHiddenFiles")}</span><span className="tree-switch-track" />
+					</button>
+				</div>}
+			</div>
+		</div>
+	);
+
 	return (
 		<aside className="panel panel-files workspace-file-panel">
+			{toolbarHost ? createPortal(toolbarActions, toolbarHost) : null}
 			<div className="right-files-pane" role="region" aria-label={t("workspaceFiles")}>
 				<div className="panel-body" role="tree" aria-label={t("workspaceFiles")} onKeyDown={(event) => {
 					const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-tree-node]");
@@ -292,24 +333,7 @@ export const FilesPanel = memo(function FilesPanel({
 										<FolderTreeIcon name={proj.name} isRoot />
 										<strong className="project-name">{proj.name}</strong>
 									</button>
-									{proj.active && (
-										<div className={`tree-root-actions${controlsOpen || creating ? " is-open" : ""}`}>
-											<button type="button" className="tree-menu-trigger" aria-label={t("newWorkspaceFile")} title={t("newWorkspaceFile")}
-												disabled={!cwd} onClick={() => setCreating(value => !value)}><FiPlus /></button>
-											<button type="button" className="tree-menu-trigger" aria-label={t("refreshWorkspaceFiles")} title={t("refreshWorkspaceFiles")}
-												onClick={refreshFiles}><FiRefreshCw /></button>
-											<div className="tree-controls" ref={controlsRef}>
-												<button type="button" className="tree-menu-trigger" aria-label={t("more")} title={t("more")} aria-expanded={controlsOpen}
-													onClick={() => setControlsOpen(value => !value)}><FiMoreHorizontal /></button>
-												{controlsOpen && <div className="tree-controls-menu">
-													{onReview && <FileReview notRepo={notRepo} onOpen={() => { setControlsOpen(false); onReview(); }} />}
-													<button type="button" className="tree-hidden-toggle" role="switch" aria-checked={showHidden} onClick={() => setShowHidden(value => !value)}>
-														<span>{t("showHiddenFiles")}</span><span className="tree-switch-track" />
-													</button>
-												</div>}
-											</div>
-										</div>
-									)}
+									{proj.active && !toolbarHost && toolbarActions}
 									{managed ? proj.menuZone : null}
 								</div>
 								{proj.active && creating && <CreateFileForm key={cwd} cwd={cwd} send={send} fileResult={fileResult} onCancel={() => setCreating(false)} onCreated={path => { setCreating(false); refreshFiles(); onPreview(path, path.split("/").at(-1)!); }} />}

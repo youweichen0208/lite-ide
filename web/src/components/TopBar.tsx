@@ -1,106 +1,173 @@
 import { memo } from "react";
-import { FiGitPullRequest, FiSearch, FiSettings, FiSidebar, FiTerminal } from "react-icons/fi";
+import { FiArrowLeft, FiArrowRight, FiGitPullRequest, FiPlus, FiSidebar, FiX } from "react-icons/fi";
 import { useT } from "../i18n";
+import { FileTreeIcon } from "./FileTreeIcon";
+import type { PreviewFile } from "./FilePreview";
+
+export function editorTabKey(file: PreviewFile): string {
+	return file.external ? `ext:${file.external.token}` : file.path;
+}
 
 export interface TopBarProps {
 	projectName: string;
 	cwd: string;
-	hasOpenFile?: boolean;
-	onFileHeaderHost?: (host: HTMLDivElement | null) => void;
+	tabs: PreviewFile[];
+	activeTabKey: string | null;
+	dirtyTabKey?: string | null;
+	onSelectTab: (tab: PreviewFile) => void;
+	onCloseTab: (tab: PreviewFile) => void;
+	onFileHeaderHost: (host: HTMLDivElement | null) => void;
+	showSidebarToggle: boolean;
 	sidebarCollapsed: boolean;
 	onToggleSidebar: () => void;
 	onOpenSearch: () => void;
+	canNavBack: boolean;
+	canNavForward: boolean;
+	onNavBack: () => void;
+	onNavForward: () => void;
 	reviewOpen: boolean;
-	changedCount: number;
-	onToggleReview: () => void;
-	terminalOpen: boolean;
-	onToggleTerminal: () => void;
-	onOpenSettings: () => void;
+	onCloseReview: () => void;
 }
 
-/** Unified 44px IDE top bar: sidebar toggle, quick search, active file header (or project name), Review, Terminal, Settings. */
+/** winc-style 38px Editor card header: Back/Forward navigation, horizontal multi-tab strip, `+` quick open, and right-aligned file action slot. */
 export const TopBar = memo(function TopBar({
-	projectName,
-	cwd,
-	hasOpenFile = false,
+	tabs,
+	activeTabKey,
+	dirtyTabKey,
+	onSelectTab,
+	onCloseTab,
 	onFileHeaderHost,
+	showSidebarToggle,
 	sidebarCollapsed,
 	onToggleSidebar,
 	onOpenSearch,
+	canNavBack,
+	canNavForward,
+	onNavBack,
+	onNavForward,
 	reviewOpen,
-	changedCount,
-	onToggleReview,
-	terminalOpen,
-	onToggleTerminal,
-	onOpenSettings,
+	onCloseReview,
 }: TopBarProps) {
 	const t = useT();
 	const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 	const searchTip = `${t("treeSearchFiles")} (${mac ? "⌘P" : "Ctrl+P"})`;
+	const backTip = `${t("codeNavBack")} (${mac ? "⌃⌘←" : "Ctrl+Alt+←"})`;
+	const forwardTip = `${t("codeNavForward")} (${mac ? "⌃⌘→" : "Ctrl+Alt+→"})`;
+	const hasActiveFile = !reviewOpen && !!activeTabKey;
 
 	return (
-		<header className="topbar ide-topbar">
-			<div className="topbar-left">
+		<header className="topbar ide-topbar ide-editor-header">
+			<div className="topbar-left winc-editor-nav">
+				{showSidebarToggle && (
+					<button
+						type="button"
+						className="icon-btn project-panel-toggle"
+						aria-expanded={!sidebarCollapsed}
+						aria-label={t(sidebarCollapsed ? "expandProjects" : "collapseProjects")}
+						title={t(sidebarCollapsed ? "expandProjects" : "collapseProjects")}
+						onClick={onToggleSidebar}
+					>
+						<FiSidebar aria-hidden="true" />
+					</button>
+				)}
+				<div className="fp-nav-group winc-nav-arrows" role="group" aria-label={t("codeNavHistory")}>
+					<button
+						type="button"
+						className="icon-btn fp-nav-btn code-nav-back"
+						disabled={!canNavBack}
+						title={backTip}
+						aria-label={t("codeNavBack")}
+						onClick={onNavBack}
+					>
+						<FiArrowLeft aria-hidden="true" />
+					</button>
+					<button
+						type="button"
+						className="icon-btn fp-nav-btn code-nav-forward"
+						disabled={!canNavForward}
+						title={forwardTip}
+						aria-label={t("codeNavForward")}
+						onClick={onNavForward}
+					>
+						<FiArrowRight aria-hidden="true" />
+					</button>
+				</div>
+			</div>
+
+			<div className="winc-tabs-strip" role="tablist" aria-label={t("codeWorkspaceTitle")}>
+				{tabs.map((tab) => {
+					const key = editorTabKey(tab);
+					const isActive = !reviewOpen && key === activeTabKey;
+					const isDirty = isActive && dirtyTabKey === key;
+					return (
+						<div
+							key={key}
+							role="tab"
+							aria-selected={isActive}
+							className={`winc-tab${isActive ? " is-active" : ""}${isDirty ? " is-dirty" : ""}`}
+							title={tab.external ? tab.external.displayPath : tab.path}
+							onMouseDown={(event) => {
+								if (event.button === 1) {
+									event.preventDefault();
+									onCloseTab(tab);
+								}
+							}}
+						>
+							<button
+								type="button"
+								className="winc-tab-main"
+								onClick={() => onSelectTab(tab)}
+							>
+								<FileTreeIcon name={tab.name} />
+								<span className={isActive ? "winc-tab-name fp-file-name" : "winc-tab-name"}>{tab.name}</span>
+								{isDirty && <span className="winc-tab-dirty" aria-label={t("fileUnsaved")} title={t("fileUnsaved")} />}
+							</button>
+							<button
+								type="button"
+								className="winc-tab-close"
+								aria-label={`${t("closeTab")} · ${tab.name}`}
+								title={t("close")}
+								onClick={(event) => {
+									event.stopPropagation();
+									onCloseTab(tab);
+								}}
+							>
+								<FiX aria-hidden="true" />
+							</button>
+						</div>
+					);
+				})}
+
+				{reviewOpen && (
+					<div role="tab" aria-selected="true" className="winc-tab is-active is-review">
+						<span className="winc-tab-main">
+							<FiGitPullRequest className="winc-tab-review-icon" aria-hidden="true" />
+							<span className="winc-tab-name">{t("topbarChanges")}</span>
+						</span>
+						<button
+							type="button"
+							className="winc-tab-close"
+							aria-label={t("close")}
+							title={t("close")}
+							onClick={onCloseReview}
+						>
+							<FiX aria-hidden="true" />
+						</button>
+					</div>
+				)}
+
 				<button
 					type="button"
-					className="icon-btn project-panel-toggle"
-					aria-expanded={!sidebarCollapsed}
-					aria-label={t(sidebarCollapsed ? "expandProjects" : "collapseProjects")}
-					title={t(sidebarCollapsed ? "expandProjects" : "collapseProjects")}
-					onClick={onToggleSidebar}
-				>
-					<FiSidebar aria-hidden="true" />
-				</button>
-				<button
-					type="button"
-					className="icon-btn topbar-search-btn"
+					className="icon-btn winc-tab-add"
 					aria-label={searchTip}
 					title={searchTip}
 					onClick={onOpenSearch}
 				>
-					<FiSearch aria-hidden="true" />
-				</button>
-				{!hasOpenFile && projectName && (
-					<span className="topbar-project-crumb" title={cwd}>
-						{projectName}
-					</span>
-				)}
-			</div>
-			{hasOpenFile && <div ref={onFileHeaderHost} className="topbar-file-slot" />}
-			<div className="topbar-right">
-				<button
-					type="button"
-					className={`topbar-action-btn${reviewOpen ? " active" : ""}`}
-					aria-pressed={reviewOpen}
-					aria-label={t("topbarChanges")}
-					title={t("topbarChanges")}
-					onClick={onToggleReview}
-				>
-					<FiGitPullRequest aria-hidden="true" />
-					<span>{t("topbarChanges")}</span>
-					{changedCount > 0 && <span className="topbar-badge">{changedCount}</span>}
-				</button>
-				<button
-					type="button"
-					className={`topbar-action-btn${terminalOpen ? " active" : ""}`}
-					aria-pressed={terminalOpen}
-					aria-label={t("terminal")}
-					title={t("terminal")}
-					onClick={onToggleTerminal}
-				>
-					<FiTerminal aria-hidden="true" />
-					<span>{t("terminal")}</span>
-				</button>
-				<button
-					type="button"
-					className="icon-btn topbar-settings-btn"
-					aria-label={t("settingsTitle")}
-					title={t("settingsTitle")}
-					onClick={onOpenSettings}
-				>
-					<FiSettings aria-hidden="true" />
+					<FiPlus aria-hidden="true" />
 				</button>
 			</div>
+
+			{hasActiveFile && <div ref={onFileHeaderHost} className="topbar-file-slot winc-editor-actions" />}
 		</header>
 	);
 });

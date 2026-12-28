@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { FiGitBranch } from "react-icons/fi";
+import { FiGitBranch, FiSettings, FiTerminal } from "react-icons/fi";
 import type { WorkbenchState } from "../use-workbench";
 import type { ClientMessage } from "../types";
 import { useT } from "../i18n";
@@ -7,12 +7,30 @@ import { LspStatusIndicator } from "./LspStatusIndicator";
 
 interface FooterBarProps {
 	workbench: WorkbenchState;
+	projectName: string;
 	activeFilePath?: string;
+	changedCount: number;
+	reviewOpen: boolean;
+	onToggleReview: () => void;
+	terminalOpen: boolean;
+	onToggleTerminal: () => void;
+	onOpenSettings: () => void;
 	send: (msg: Extract<ClientMessage, { type: "path_complete" | "set_cwd" | "git_branch" }>) => boolean;
 }
 
-/** Minimal IDE status bar: quiet connection dot (label only when offline) + LSP status on left, Git branch on right. */
-export function FooterBar({ workbench, activeFilePath, send }: FooterBarProps) {
+/** winc-style bottom status bar: workspace project name + LSP on left; Git branch/Review, Terminal toggle, and Settings on right. */
+export function FooterBar({
+	workbench,
+	projectName,
+	activeFilePath,
+	changedCount,
+	reviewOpen,
+	onToggleReview,
+	terminalOpen,
+	onToggleTerminal,
+	onOpenSettings,
+	send,
+}: FooterBarProps) {
 	const t = useT();
 	const state = workbench.state;
 
@@ -39,15 +57,48 @@ export function FooterBar({ workbench, activeFilePath, send }: FooterBarProps) {
 	const connLabel = workbench.ready ? t("connected") : t("connecting");
 
 	return (
-		<footer className="statusbar">
+		<footer className="statusbar winc-statusbar">
 			<span className={`status-dot conn-dot ${connClass}`} role="img" aria-label={connLabel} title={connLabel} />
 			{!workbench.ready && <span className="status-connection" role="status">{connLabel}</span>}
+			{projectName && (
+				<span className="status-project-label" title={state.cwd}>
+					<span className="status-project-glyph" aria-hidden="true">λ</span>
+					<span>{projectName}</span>
+				</span>
+			)}
 			<LspStatusIndicator cwd={state.cwd} activePath={activeFilePath} connected={workbench.ready} />
 			<span className="status-spacer" />
-			<span className="status-git" title={branchLabel}>
+			<button
+				type="button"
+				className={`status-git status-git-btn${reviewOpen ? " active" : ""}`}
+				aria-pressed={reviewOpen}
+				aria-label={`${t("topbarChanges")} · ${branchLabel}`}
+				title={`${t("topbarChanges")} (${branchLabel})`}
+				onClick={onToggleReview}
+			>
 				<FiGitBranch aria-hidden="true" />
 				<span>{branchLabel}</span>
-			</span>
+				{changedCount > 0 && <span className="status-git-count">{changedCount}</span>}
+			</button>
+			<button
+				type="button"
+				className={`status-icon-btn footer-terminal-btn${terminalOpen ? " active" : ""}`}
+				aria-pressed={terminalOpen}
+				aria-label={t("terminal")}
+				title={t(terminalOpen ? "hideTerminal" : "showTerminal")}
+				onClick={onToggleTerminal}
+			>
+				<FiTerminal aria-hidden="true" />
+			</button>
+			<button
+				type="button"
+				className="status-icon-btn topbar-settings-btn"
+				aria-label={t("settingsTitle")}
+				title={t("settingsTitle")}
+				onClick={onOpenSettings}
+			>
+				<FiSettings aria-hidden="true" />
+			</button>
 		</footer>
 	);
 }

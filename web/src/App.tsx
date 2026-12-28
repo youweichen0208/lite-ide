@@ -1,10 +1,10 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { FiX } from "react-icons/fi";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FiChevronRight, FiX } from "react-icons/fi";
 import { useWorkbench } from "./use-workbench";
 import { useWorkspaceScm } from "./use-workspace-scm";
 import { ChangesProvider, useChanges } from "./changes-context";
 import { useT } from "./i18n";
-import { TopBar } from "./components/TopBar";
+import { TopBar, editorTabKey } from "./components/TopBar";
 import { WinterWorkbenchSnow } from "./components/WinterWorkbenchSnow";
 import { LeftPanel } from "./components/LeftPanel";
 import { FilesPanel } from "./components/FilesPanel";
@@ -50,10 +50,6 @@ function readNum(key: string, fallback: number, min: number, max: number): numbe
 	}
 }
 
-function tabKey(file: PreviewFile): string {
-	return file.external ? `ext:${file.external.token}` : file.path;
-}
-
 function ReviewGate({
 	cwd,
 	ready,
@@ -92,44 +88,18 @@ function ReviewGate({
 	);
 }
 
-function TopBarWithReview(props: {
-	projectName: string;
+interface WorkbenchInnerProps {
+	workbench: ReturnType<typeof useWorkbench>["workbench"];
+	send: ReturnType<typeof useWorkbench>["send"];
+	dismissNotice: ReturnType<typeof useWorkbench>["dismissNotice"];
+	terminal: ReturnType<typeof useWorkbench>["terminal"];
 	cwd: string;
-	hasOpenFile: boolean;
-	onFileHeaderHost: (host: HTMLDivElement | null) => void;
-	sidebarCollapsed: boolean;
-	onToggleSidebar: () => void;
-	onOpenSearch: () => void;
-	changedCount: number;
-	terminalOpen: boolean;
-	onToggleTerminal: () => void;
-	onOpenSettings: () => void;
-}) {
-	const changes = useChanges();
-	const reviewOpen = !!changes?.open;
-	return (
-		<TopBar
-			projectName={props.projectName}
-			cwd={props.cwd}
-			hasOpenFile={props.hasOpenFile && !reviewOpen}
-			onFileHeaderHost={props.onFileHeaderHost}
-			sidebarCollapsed={props.sidebarCollapsed}
-			onToggleSidebar={props.onToggleSidebar}
-			onOpenSearch={props.onOpenSearch}
-			reviewOpen={reviewOpen}
-			changedCount={props.changedCount}
-			onToggleReview={() => changes?.set({ open: !reviewOpen, scope: changes.scope === "turn" ? "work" : changes.scope })}
-			terminalOpen={props.terminalOpen}
-			onToggleTerminal={props.onToggleTerminal}
-			onOpenSettings={props.onOpenSettings}
-		/>
-	);
 }
 
-export function App() {
+function WorkbenchInner({ workbench, send, dismissNotice, terminal, cwd }: WorkbenchInnerProps) {
 	const t = useT();
-	const { workbench, send, dismissNotice, terminal } = useWorkbench();
-	const cwd = workbench.state?.cwd ?? "";
+	const changes = useChanges();
+	const reviewOpen = !!changes?.open;
 
 	const [vw, setVw] = useState(() => window.innerWidth);
 	useEffect(() => {
@@ -142,12 +112,13 @@ export function App() {
 	const [terminalOpen, setTerminalOpen] = useState(() => readBool(TERMINAL_OPEN_KEY, true));
 	const [terminalWidth, setTerminalWidth] = useState(() => readNum(TERMINAL_WIDTH_KEY, 440, 320, 760));
 	const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
-	const [reviewOpen, setReviewOpen] = useState(false);
 	const [searchOpen, setSearchOpen] = useState(false);
 	const [settingsOpen, setSettingsOpen] = useState(false);
 
 	const [recentFiles, setRecentFiles] = useState<{ path: string; name: string }[]>([]);
-	const [activeTab, setActiveTab] = useState<PreviewFile | null>(null);
+	const [openTabs, setOpenTabs] = useState<PreviewFile[]>([]);
+	const [activeTabKey, setActiveTabKey] = useState<string | null>(null);
+	const [activeTabDirty, setActiveTabDirty] = useState(false);
 	const [topbarFileHost, setTopbarFileHost] = useState<HTMLDivElement | null>(null);
 	const [revealRequest, setRevealRequest] = useState<{ key: string; line: number; col?: number; seq: number } | null>(null);
 	const [referencesState, setReferencesState] = useState<ReferencesState | null>(null);
@@ -157,6 +128,11 @@ export function App() {
 		loading: false,
 		visible: false,
 	});
+
+	const activeTab = useMemo(
+		() => (activeTabKey ? openTabs.find((tab) => editorTabKey(tab) === activeTabKey) ?? null : null),
+		[openTabs, activeTabKey],
+	);
 
 	const [navState, setNavState] = useState<CodeNavHistoryState>(EMPTY_NAV_HISTORY);
 	const previewGuard = useRef<FileNavigationGuard | null>(null);
@@ -169,12 +145,14 @@ export function App() {
 		if (workbench.status === "open") resetLanguageApiAvailability();
 	}, [workbench.status]);
 
-	// Clear active file / recent files / references / outline when switching workspace directory.
+	// Clear open tabs / recent files / references / outline when switching workspace directory.
 	useEffect(() => {
 		if (prevCwd.current === cwd) return;
 		prevCwd.current = cwd;
 		setRecentFiles([]);
-		setActiveTab(null);
+		setOpenTabs([]);
+		setActiveTabKey(null);
+		setActiveTabDirty(false);
 		setReferencesState(null);
 		setPythonRunRequest(null);
 		setOutlineState({ symbols: [], loading: false, visible: false });
@@ -201,6 +179,15 @@ export function App() {
 		});
 	}, []);
 
+	const closeReview = useCallback(() => {
+		if (changes?.open) changes.set({ open: false });
+	}, [changes]);
+
+	const toggleReview = useCallback(() => {
+		if (!changes) return;
+		changes.set({ open: !changes.open, scope: changes.scope === "turn" ? "work" : changes.scope });
+	}, [changes]);
+
 	const workspaceScm = useWorkspaceScm(cwd, workbench.ready, workbench.scmDirty, workbench.scmData, send);
 
 	const guardRun = useCallback((action: () => void) => {
@@ -216,12 +203,20 @@ export function App() {
 		].slice(0, 12));
 	}, []);
 
+	const activateFileTab = useCallback((file: PreviewFile) => {
+		const key = editorTabKey(file);
+		setOpenTabs((prev) => (prev.some((item) => editorTabKey(item) === key) ? prev : [...prev, file]));
+		setActiveTabKey(key);
+		setActiveTabDirty(false);
+		closeReview();
+	}, [closeReview]);
+
 	const openPreview = useCallback((path: string, name: string, line?: number, col?: number) => {
 		if (!cwd) return;
 		const nextFile: PreviewFile = { cwd, path, name };
-		const nextKey = tabKey(nextFile);
+		const nextKey = editorTabKey(nextFile);
 		const doOpen = () => {
-			if (!activeTab || tabKey(activeTab) !== nextKey) {
+			if (!activeTab || editorTabKey(activeTab) !== nextKey) {
 				const originTarget: CodeNavTarget | null = activeTab
 					? (activeTab.external
 						? { kind: "external", cwd, token: activeTab.external.token, displayPath: activeTab.external.displayPath, name: activeTab.name, line: 1, col: 1 }
@@ -231,14 +226,14 @@ export function App() {
 				setNavState((prev) => pushNavigation(prev, originTarget, destTarget));
 			}
 			rememberRecent(nextFile);
-			setActiveTab(nextFile);
+			activateFileTab(nextFile);
 			if (line !== undefined) {
 				setRevealRequest({ key: nextKey, line, col: col ?? 1, seq: ++revealSeq.current });
 			}
 		};
-		if (activeTab && tabKey(activeTab) !== nextKey) guardRun(doOpen);
+		if (activeTab && editorTabKey(activeTab) !== nextKey) guardRun(doOpen);
 		else doOpen();
-	}, [cwd, activeTab, guardRun, rememberRecent]);
+	}, [cwd, activeTab, guardRun, rememberRecent, activateFileTab]);
 
 	const openLocation = useCallback((location: LanguageLocation, origin?: { line: number; col: number }) => {
 		if (!cwd) return;
@@ -255,15 +250,15 @@ export function App() {
 		const nextFile: PreviewFile = location.kind === "external"
 			? { cwd, path: location.displayPath, name: destTarget.name, external: { token: location.token, displayPath: location.displayPath } }
 			: { cwd, path: location.path, name: destTarget.name };
-		const nextKey = tabKey(nextFile);
+		const nextKey = editorTabKey(nextFile);
 		const doOpen = () => {
 			rememberRecent(nextFile);
-			setActiveTab(nextFile);
+			activateFileTab(nextFile);
 			setRevealRequest({ key: nextKey, line: location.line, col: location.col, seq: ++revealSeq.current });
 		};
-		if (activeTab && tabKey(activeTab) !== nextKey) guardRun(doOpen);
+		if (activeTab && editorTabKey(activeTab) !== nextKey) guardRun(doOpen);
 		else doOpen();
-	}, [cwd, activeTab, guardRun, rememberRecent]);
+	}, [cwd, activeTab, guardRun, rememberRecent, activateFileTab]);
 
 	const navigateHistory = useCallback((direction: "back" | "forward") => {
 		const { next, target } = stepNavigation(navState, direction === "back" ? -1 : 1);
@@ -272,23 +267,61 @@ export function App() {
 		const nextFile: PreviewFile = target.kind === "external"
 			? { cwd, path: target.displayPath, name: target.name, external: { token: target.token, displayPath: target.displayPath } }
 			: { cwd, path: target.path, name: target.name };
-		const nextKey = tabKey(nextFile);
+		const nextKey = editorTabKey(nextFile);
 		const doOpen = () => {
 			rememberRecent(nextFile);
-			setActiveTab(nextFile);
+			activateFileTab(nextFile);
 			setRevealRequest({ key: nextKey, line: target.line, col: target.col, seq: ++revealSeq.current });
 		};
-		if (activeTab && tabKey(activeTab) !== nextKey) guardRun(doOpen);
+		if (activeTab && editorTabKey(activeTab) !== nextKey) guardRun(doOpen);
 		else doOpen();
-	}, [navState, cwd, activeTab, guardRun, rememberRecent]);
+	}, [navState, cwd, activeTab, guardRun, rememberRecent, activateFileTab]);
+
+	const selectTab = useCallback((tab: PreviewFile) => {
+		const key = editorTabKey(tab);
+		if (!reviewOpen && activeTabKey === key) return;
+		const doSelect = () => {
+			if (activeTab && editorTabKey(activeTab) !== key) {
+				const originTarget: CodeNavTarget = activeTab.external
+					? { kind: "external", cwd, token: activeTab.external.token, displayPath: activeTab.external.displayPath, name: activeTab.name, line: 1, col: 1 }
+					: { kind: "workspace", cwd, path: activeTab.path, name: activeTab.name, line: 1, col: 1 };
+				const destTarget: CodeNavTarget = tab.external
+					? { kind: "external", cwd, token: tab.external.token, displayPath: tab.external.displayPath, name: tab.name, line: 1, col: 1 }
+					: { kind: "workspace", cwd, path: tab.path, name: tab.name, line: 1, col: 1 };
+				setNavState((prev) => pushNavigation(prev, originTarget, destTarget));
+			}
+			rememberRecent(tab);
+			activateFileTab(tab);
+		};
+		if (activeTab && editorTabKey(activeTab) !== key) guardRun(doSelect);
+		else doSelect();
+	}, [reviewOpen, activeTabKey, activeTab, cwd, guardRun, rememberRecent, activateFileTab]);
+
+	const closeTab = useCallback((tab: PreviewFile) => {
+		const key = editorTabKey(tab);
+		const isClosingActive = activeTabKey === key;
+		const doClose = () => {
+			setOpenTabs((prev) => {
+				const idx = prev.findIndex((item) => editorTabKey(item) === key);
+				if (idx < 0) return prev;
+				const nextTabs = [...prev.slice(0, idx), ...prev.slice(idx + 1)];
+				if (isClosingActive) {
+					const fallback = nextTabs[idx - 1] ?? nextTabs[idx] ?? null;
+					setActiveTabKey(fallback ? editorTabKey(fallback) : null);
+					setActiveTabDirty(false);
+					if (!fallback) setOutlineState({ symbols: [], loading: false, visible: false });
+				}
+				return nextTabs;
+			});
+		};
+		if (isClosingActive) guardRun(doClose);
+		else doClose();
+	}, [activeTabKey, guardRun]);
 
 	const closeActiveFile = useCallback(() => {
 		if (!activeTab) return;
-		guardRun(() => {
-			setActiveTab(null);
-			setOutlineState({ symbols: [], loading: false, visible: false });
-		});
-	}, [activeTab, guardRun]);
+		closeTab(activeTab);
+	}, [activeTab, closeTab]);
 
 	const handleRunPython = useCallback((path: string, name: string) => {
 		setPythonRunRequest({ path, name, seq: ++pythonRunSeq.current });
@@ -316,10 +349,7 @@ export function App() {
 		return () => window.removeEventListener("lite-ide:open-tool-file", onOpenToolFile);
 	}, [openPreview]);
 
-	// Global keyboard & mouse shortcuts (capture phase so CodeMirror doesn't swallow IDEA Back/Forward):
-	// - Cmd/Ctrl+P: quick search, Cmd/Ctrl+B: toggle sidebar
-	// - Navigate Back: Ctrl+Cmd+Left (macOS), Ctrl+Cmd+Horizontal-Wheel Left, Cmd+[, Cmd+Alt+Left, Ctrl+Alt+Left, Alt+Left, Ctrl+-, Mouse Back (button 3)
-	// - Navigate Forward: Ctrl+Cmd+Right (macOS), Ctrl+Cmd+Horizontal-Wheel Right, Cmd+], Cmd+Alt+Right, Ctrl+Alt+Right, Alt+Right, Ctrl+Shift+-, Mouse Forward (button 4)
+	// Global keyboard & mouse shortcuts (capture phase so CodeMirror doesn't swallow IDEA Back/Forward).
 	useEffect(() => {
 		let lastWheelNavAt = 0;
 		const onKey = (event: KeyboardEvent) => {
@@ -415,121 +445,141 @@ export function App() {
 		send({ type: "scm_status", reqId: 1 });
 	}, [send]);
 
+	const showEditorSidebarToggle = leftOverlay || leftCollapsed;
+
 	return (
-		<ChangesProvider workspaceKey={cwd || "default"} active={workbench.ready} onOpenChange={setReviewOpen}>
-			<div
-				className={`app design-workspace ide-workbench-root${leftOverlay ? " left-overlay" : ""}${singlePane ? " single-pane-mode" : ""}`}
-				onPointerDownCapture={(event) => {
-					const menu = event.currentTarget.querySelector<HTMLDetailsElement>(".fp-more[open]");
-					if (menu && !menu.contains(event.target as Node)) menu.open = false;
-				}}
-				onKeyDown={(event) => {
-					if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
-					const menu = event.currentTarget.querySelector<HTMLDetailsElement>(".fp-more[open]");
-					if (menu) {
-						event.preventDefault();
-						menu.open = false;
-						menu.querySelector("summary")?.focus({ preventScroll: true });
-					}
-				}}
-			>
-				{workbench.protocolMismatch && (
-					<div className="protocol-banner" role="alert">
-						<span>{t("protocolMismatch")}</span>
-						<button type="button" onClick={() => location.reload()}>{t("refreshWorkspaceFiles")}</button>
-					</div>
-				)}
+		<div
+			className={`app design-workspace ide-workbench-root winc-shell${leftOverlay ? " left-overlay" : ""}${singlePane ? " single-pane-mode" : ""}`}
+			onPointerDownCapture={(event) => {
+				const menu = event.currentTarget.querySelector<HTMLDetailsElement>(".fp-more[open]");
+				if (menu && !menu.contains(event.target as Node)) menu.open = false;
+			}}
+			onKeyDown={(event) => {
+				if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
+				const menu = event.currentTarget.querySelector<HTMLDetailsElement>(".fp-more[open]");
+				if (menu) {
+					event.preventDefault();
+					menu.open = false;
+					menu.querySelector("summary")?.focus({ preventScroll: true });
+				}
+			}}
+		>
+			{workbench.protocolMismatch && (
+				<div className="protocol-banner" role="alert">
+					<span>{t("protocolMismatch")}</span>
+					<button type="button" onClick={() => location.reload()}>{t("refreshWorkspaceFiles")}</button>
+				</div>
+			)}
 
-				{workbench.notices.length > 0 && (
-					<div className="notices" role="status" aria-live="polite">
-						{workbench.notices.map((n) => (
-							<div key={n.id} className={`notice notice-${n.level}`}>
-								<span className="notice-text">{n.text}</span>
-								<button type="button" className="notice-close" aria-label={t("close")} onClick={() => dismissNotice(n.id)}>
-									<FiX aria-hidden="true" />
-								</button>
+			{workbench.notices.length > 0 && (
+				<div className="notices" role="status" aria-live="polite">
+					{workbench.notices.map((n) => (
+						<div key={n.id} className={`notice notice-${n.level}`}>
+							<span className="notice-text">{n.text}</span>
+							<button type="button" className="notice-close" aria-label={t("close")} onClick={() => dismissNotice(n.id)}>
+								<FiX aria-hidden="true" />
+							</button>
+						</div>
+					))}
+				</div>
+			)}
+
+			<WinterWorkbenchSnow />
+
+			<div className="ide-shell">
+				<FluidDrawer
+					side="left"
+					open={leftOverlay ? mobileDrawerOpen : true}
+					overlay={leftOverlay}
+					label={t("workspaceFiles")}
+					onOpen={() => setMobileDrawerOpen(true)}
+					onClose={() => setMobileDrawerOpen(false)}
+					className={`panel-drawer drawer-left ${mobileDrawerOpen ? "open" : ""}`}
+				>
+					<LeftPanel
+						directoryCollapsed={leftOverlay ? false : leftCollapsed}
+						onToggleDirectory={toggleLeftCollapsed}
+						reviewOpen={reviewOpen}
+						changedCount={workspaceScm.files.length}
+						onShowFiles={closeReview}
+						onOpenSearch={() => setSearchOpen(true)}
+						onToggleReview={toggleReview}
+						ready={workbench.ready}
+						status={workbench.status}
+						cwd={cwd}
+						projects={workbench.projects}
+						projectWorkspaces={workbench.projectWorkspaces}
+						projectWorkspaceResult={workbench.projectWorkspaceResult}
+						dirBrowse={workbench.dirBrowse}
+						send={send}
+						active={!leftOverlay || mobileDrawerOpen}
+						renderFilesSection={(workspaceTreeProjects, toolbarHost) => (
+							<div className="file-list-host" id="agent-files-pane">
+								<FilesPanel
+									workspaceProjects={workspaceTreeProjects}
+									toolbarHost={toolbarHost}
+									selectedPath={activeFilePath}
+									onSearchFiles={() => setSearchOpen(true)}
+									active={workbench.ready && (!leftOverlay || mobileDrawerOpen)}
+									send={send}
+									files={workbench.files}
+									changed={workspaceScm.files}
+									notRepo={!workspaceScm.loaded || workspaceScm.notRepo}
+									fileChanged={workbench.fileChanged}
+									fileResult={workbench.fileResult}
+									cwd={cwd}
+									onPreview={(path, name) => {
+										if (leftOverlay) setMobileDrawerOpen(false);
+										openPreview(path, name);
+									}}
+									footer={outlineState.visible && activeTab && !reviewOpen ? (
+										<CodeOutline
+											symbols={outlineState.symbols}
+											loading={outlineState.loading}
+											fileName={outlineState.fileName}
+											onSelect={(line, col) => {
+												if (leftOverlay) setMobileDrawerOpen(false);
+												getCodeEditorHandle(document.querySelector(".code-workspace .fp-code-editor"))?.revealLine(line, col, true);
+											}}
+										/>
+									) : !activeTab ? (
+										<div className="winc-outline-stub" aria-hidden="true">
+											<FiChevronRight />
+											<span>{t("codeOutline")}</span>
+										</div>
+									) : undefined}
+								/>
 							</div>
-						))}
-					</div>
-				)}
+						)}
+					/>
+				</FluidDrawer>
 
-				<WinterWorkbenchSnow />
+				<div className="ide-main-column">
+					<div className={`layout ide-body${singlePane ? " single-pane" : ""}`}>
+						<main className="workbench-stage">
+							<div className="workbench-stage-primary">
+								<TopBar
+									projectName={projectName}
+									cwd={cwd}
+									tabs={openTabs}
+									activeTabKey={activeTabKey}
+									dirtyTabKey={activeTabDirty ? activeTabKey : null}
+									onSelectTab={selectTab}
+									onCloseTab={closeTab}
+									onFileHeaderHost={setTopbarFileHost}
+									showSidebarToggle={showEditorSidebarToggle}
+									sidebarCollapsed={leftOverlay ? !mobileDrawerOpen : leftCollapsed}
+									onToggleSidebar={toggleLeftCollapsed}
+									onOpenSearch={() => setSearchOpen(true)}
+									canNavBack={navState.index > 0}
+									canNavForward={navState.index >= 0 && navState.index < navState.entries.length - 1}
+									onNavBack={() => navigateHistory("back")}
+									onNavForward={() => navigateHistory("forward")}
+									reviewOpen={reviewOpen}
+									onCloseReview={closeReview}
+								/>
 
-				<div className="ide-shell">
-					<FluidDrawer
-						side="left"
-						open={leftOverlay ? mobileDrawerOpen : true}
-						overlay={leftOverlay}
-						label={t("workspaceFiles")}
-						onOpen={() => setMobileDrawerOpen(true)}
-						onClose={() => setMobileDrawerOpen(false)}
-						className={`panel-drawer drawer-left ${mobileDrawerOpen ? "open" : ""}`}
-					>
-						<LeftPanel
-							directoryCollapsed={leftOverlay ? false : leftCollapsed}
-							onToggleDirectory={toggleLeftCollapsed}
-							ready={workbench.ready}
-							status={workbench.status}
-							cwd={cwd}
-							projects={workbench.projects}
-							projectWorkspaces={workbench.projectWorkspaces}
-							projectWorkspaceResult={workbench.projectWorkspaceResult}
-							dirBrowse={workbench.dirBrowse}
-							send={send}
-							active={!leftOverlay || mobileDrawerOpen}
-							renderFilesSection={(workspaceTreeProjects) => (
-								<div className="file-list-host" id="agent-files-pane">
-									<FilesPanel
-										workspaceProjects={workspaceTreeProjects}
-										selectedPath={activeFilePath}
-										onSearchFiles={() => setSearchOpen(true)}
-										active={workbench.ready && (!leftOverlay || mobileDrawerOpen)}
-										send={send}
-										files={workbench.files}
-										changed={workspaceScm.files}
-										notRepo={!workspaceScm.loaded || workspaceScm.notRepo}
-										fileChanged={workbench.fileChanged}
-										fileResult={workbench.fileResult}
-										cwd={cwd}
-										onPreview={(path, name) => {
-											if (leftOverlay) setMobileDrawerOpen(false);
-											openPreview(path, name);
-										}}
-										footer={outlineState.visible && activeTab && !reviewOpen ? (
-											<CodeOutline
-												symbols={outlineState.symbols}
-												loading={outlineState.loading}
-												fileName={outlineState.fileName}
-												onSelect={(line, col) => {
-													if (leftOverlay) setMobileDrawerOpen(false);
-													getCodeEditorHandle(document.querySelector(".code-workspace .fp-code-editor"))?.revealLine(line, col, true);
-												}}
-											/>
-										) : undefined}
-									/>
-								</div>
-							)}
-						/>
-					</FluidDrawer>
-
-					<div className="ide-main-column">
-						<TopBarWithReview
-							projectName={projectName}
-							cwd={cwd}
-							hasOpenFile={!!activeTab}
-							onFileHeaderHost={setTopbarFileHost}
-							sidebarCollapsed={leftOverlay ? !mobileDrawerOpen : leftCollapsed}
-							onToggleSidebar={toggleLeftCollapsed}
-							onOpenSearch={() => setSearchOpen(true)}
-							changedCount={workspaceScm.files.length}
-							terminalOpen={terminalOpen}
-							onToggleTerminal={toggleTerminal}
-							onOpenSettings={() => setSettingsOpen(true)}
-						/>
-
-						<div className={`layout ide-body${singlePane ? " single-pane" : ""}`}>
-							<main className="workbench-stage">
-								<div className="workbench-stage-primary">
+								<div className="winc-editor-body">
 									{reviewOpen ? (
 										<Suspense fallback={<div className="fp-empty">{t("loading")}</div>}>
 											<ReviewGate
@@ -554,8 +604,10 @@ export function App() {
 										>
 											{activeTab && (
 												<FilePreviewContent
-													key={tabKey(activeTab)}
+													key={editorTabKey(activeTab)}
 													codeWorkspace
+													actionsOnly
+													onDirtyChange={setActiveTabDirty}
 													result={workbench.fileResult}
 													guard={previewGuard}
 													disabled={!workbench.ready}
@@ -583,103 +635,135 @@ export function App() {
 										</CodeWorkspace>
 									)}
 								</div>
+							</div>
 
-								{pythonRunRequest && cwd && (
-									<div className="workbench-bottom-dock open ide-python-run-dock">
-										<Suspense fallback={null}>
-											<PythonRunPanel
-												cwd={cwd}
-												request={pythonRunRequest}
-												onJumpToFile={(path, name, line) => openPreview(path, name, line, 1)}
-												onRunInTerminal={handleRunInTerminal}
-												onClose={() => setPythonRunRequest(null)}
-											/>
-										</Suspense>
-									</div>
-								)}
-
-								{referencesState && (
-									<div className="workbench-bottom-dock open ide-references-dock">
-										<Suspense fallback={null}>
-											<ReferencesPanel
-												state={referencesState}
-												onOpenLocation={(loc) => openLocation(loc)}
-												onClose={() => setReferencesState(null)}
-											/>
-										</Suspense>
-									</div>
-								)}
-							</main>
-
-							{terminalOpen && !singlePane && (
-								<>
-									<div
-										className="ide-terminal-resizer"
-										role="separator"
-										tabIndex={0}
-										aria-orientation="vertical"
-										aria-label={t("terminal")}
-										aria-valuemin={320}
-										aria-valuemax={760}
-										aria-valuenow={terminalWidth}
-										onPointerDown={startResizeTerminal}
-										onKeyDown={(event) => {
-											const maxW = Math.min(760, Math.floor(window.innerWidth * 0.55));
-											let next: number | null = null;
-											if (event.key === "ArrowLeft") next = Math.min(maxW, terminalWidth + 24);
-											else if (event.key === "ArrowRight") next = Math.max(320, terminalWidth - 24);
-											else if (event.key === "Home") next = maxW;
-											else if (event.key === "End") next = 320;
-											if (next !== null) {
-												event.preventDefault();
-												setTerminalWidth(next);
-												try { localStorage.setItem(TERMINAL_WIDTH_KEY, String(next)); } catch { /* ignore */ }
-											}
-										}}
-									/>
-									<aside className="ide-terminal-column" style={{ width: terminalWidth }}>
-										<SnowyTerminalPane
-											active={terminalOpen}
-											workbench={workbench}
-											send={send}
-											terminal={terminal}
+							{pythonRunRequest && cwd && (
+								<div className="workbench-bottom-dock open ide-python-run-dock">
+									<Suspense fallback={null}>
+										<PythonRunPanel
+											cwd={cwd}
+											request={pythonRunRequest}
+											onJumpToFile={(path, name, line) => openPreview(path, name, line, 1)}
+											onRunInTerminal={handleRunInTerminal}
+											onClose={() => setPythonRunRequest(null)}
 										/>
-									</aside>
-								</>
+									</Suspense>
+								</div>
 							)}
-						</div>
+
+							{referencesState && (
+								<div className="workbench-bottom-dock open ide-references-dock">
+									<Suspense fallback={null}>
+										<ReferencesPanel
+											state={referencesState}
+											onOpenLocation={(loc) => openLocation(loc)}
+											onClose={() => setReferencesState(null)}
+										/>
+									</Suspense>
+								</div>
+							)}
+						</main>
+
+						{terminalOpen && !singlePane && (
+							<>
+								<div
+									className="ide-terminal-resizer"
+									role="separator"
+									tabIndex={0}
+									aria-orientation="vertical"
+									aria-label={t("terminal")}
+									aria-valuemin={320}
+									aria-valuemax={760}
+									aria-valuenow={terminalWidth}
+									onPointerDown={startResizeTerminal}
+									onKeyDown={(event) => {
+										const maxW = Math.min(760, Math.floor(window.innerWidth * 0.55));
+										let next: number | null = null;
+										if (event.key === "ArrowLeft") next = Math.min(maxW, terminalWidth + 24);
+										else if (event.key === "ArrowRight") next = Math.max(320, terminalWidth - 24);
+										else if (event.key === "Home") next = maxW;
+										else if (event.key === "End") next = 320;
+										if (next !== null) {
+											event.preventDefault();
+											setTerminalWidth(next);
+											try { localStorage.setItem(TERMINAL_WIDTH_KEY, String(next)); } catch { /* ignore */ }
+										}
+									}}
+								/>
+								<aside className="ide-terminal-column" style={{ width: terminalWidth }}>
+									<SnowyTerminalPane
+										active={terminalOpen}
+										projectName={projectName}
+										onToggleTerminal={toggleTerminal}
+										workbench={workbench}
+										send={send}
+										terminal={terminal}
+									/>
+								</aside>
+							</>
+						)}
 					</div>
 				</div>
-
-				<FooterBar workbench={workbench} activeFilePath={activeFilePath} send={send} />
-
-				{searchOpen && (
-					<Suspense fallback={null}>
-						<CodeSearchModal
-							cwd={cwd}
-							activePath={activeFilePath}
-							recentFiles={recentFiles}
-							fileSearch={workbench.fileSearch}
-							send={send}
-							onClose={() => setSearchOpen(false)}
-							onPreviewFile={(path, name) => {
-								setSearchOpen(false);
-								openPreview(path, name);
-							}}
-							onOpenLocation={(loc) => {
-								setSearchOpen(false);
-								openLocation(loc);
-							}}
-						/>
-					</Suspense>
-				)}
-
-				{settingsOpen && (
-					<Suspense fallback={null}>
-						<SettingsModal onClose={() => setSettingsOpen(false)} />
-					</Suspense>
-				)}
 			</div>
+
+			<FooterBar
+				workbench={workbench}
+				projectName={projectName}
+				activeFilePath={activeFilePath}
+				changedCount={workspaceScm.files.length}
+				reviewOpen={reviewOpen}
+				onToggleReview={toggleReview}
+				terminalOpen={terminalOpen}
+				onToggleTerminal={toggleTerminal}
+				onOpenSettings={() => setSettingsOpen(true)}
+				send={send}
+			/>
+
+			{searchOpen && (
+				<Suspense fallback={null}>
+					<CodeSearchModal
+						cwd={cwd}
+						activePath={activeFilePath}
+						recentFiles={recentFiles}
+						fileSearch={workbench.fileSearch}
+						send={send}
+						onClose={() => setSearchOpen(false)}
+						onPreviewFile={(path, name) => {
+							setSearchOpen(false);
+							openPreview(path, name);
+						}}
+						onOpenLocation={(loc) => {
+							setSearchOpen(false);
+							openLocation(loc);
+						}}
+					/>
+				</Suspense>
+			)}
+
+			{settingsOpen && (
+				<Suspense fallback={null}>
+					<SettingsModal onClose={() => setSettingsOpen(false)} />
+				</Suspense>
+			)}
+		</div>
+	);
+}
+
+const noopOpenChange = () => {};
+
+export function App() {
+	const { workbench, send, dismissNotice, terminal } = useWorkbench();
+	const cwd = workbench.state?.cwd ?? "";
+
+	return (
+		<ChangesProvider workspaceKey={cwd || "default"} active={workbench.ready} onOpenChange={noopOpenChange}>
+			<WorkbenchInner
+				workbench={workbench}
+				send={send}
+				dismissNotice={dismissNotice}
+				terminal={terminal}
+				cwd={cwd}
+			/>
 		</ChangesProvider>
 	);
 }

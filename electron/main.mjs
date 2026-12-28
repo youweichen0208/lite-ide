@@ -431,8 +431,8 @@ function windowState(win) {
 
 function prepareWindow(win) {
 	const guard = closeGuards.get(win);
-	if (!guard || win.isDestroyed()) return Promise.resolve(true);
-	if (!guard.ready || guard.pending) { win.show(); win.focus(); return Promise.resolve(false); }
+	if (!guard || !guard.ready || win.isDestroyed()) return Promise.resolve(true);
+	if (guard.pending) { win.show(); win.focus(); return Promise.resolve(false); }
 	return new Promise(resolveAllow => {
 		const id = randomUUID();
 		const finish = allow => {

@@ -78,7 +78,7 @@ try {
 
 		if (process.platform === "darwin") {
 			const clearanceTarget = innerWidth >= 1180
-				? page.locator(".compact-workspace-trigger")
+				? page.locator(".winc-left-header .project-panel-toggle")
 				: page.locator(".ide-topbar .project-panel-toggle");
 			const box = await clearanceTarget.boundingBox();
 			assert(box && box.x >= 80, `macOS traffic-light clearance failed (innerWidth=${innerWidth}): x=${box?.x}`);
