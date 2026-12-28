@@ -131,7 +131,7 @@ async function main(port, server) {
 	);
 
 	// -- kill / exit & single-execution verification --------------------------
-	send({ type: "terminal_kill", terminalId: t1, workspaceId: workdir });
+	send({ type: "terminal_kill", terminalId: t1, workspaceId: workspaceId });
 	check("terminal_kill emits exit", await waitFor(() => exits.has(t1)));
 
 	send({ type: "terminal_input", terminalId: t2, workspaceId: workspaceId, data: "exit\r" });
@@ -146,7 +146,7 @@ async function main(port, server) {
 	send({ type: "terminal_create", terminalId: t2, workspaceId: workspaceId, cwd: workdir, cols: 80, rows: 24 });
 	send({ type: "terminal_input", terminalId: t2, workspaceId: workspaceId, data: probeCommand("reused") + "\r" });
 	check("exited terminal name can be reused", await waitFor(() => probeRan(t2, "reused"), 20000));
-	send({ type: "terminal_kill", terminalId: t2, workspaceId: workdir });
+	send({ type: "terminal_kill", terminalId: t2, workspaceId: workspaceId });
 	await waitFor(() => !isLive(t2));
 
 	// -- capacity cap (16 live terminals) & invalid id validation -------------
@@ -158,7 +158,7 @@ async function main(port, server) {
 	const beforeOverflow = notices.length;
 	send({ type: "terminal_create", terminalId: "cap-overflow", workspaceId: workspaceId, cwd: workdir, cols: 40, rows: 12 });
 	check("terminal_create enforces 16-terminal cap", await waitFor(() => notices.slice(beforeOverflow).some((text) => text.includes("终端数量已达上限"))));
-	for (const id of capIds) send({ type: "terminal_kill", terminalId: id, workspaceId: workdir });
+	for (const id of capIds) send({ type: "terminal_kill", terminalId: id, workspaceId: workspaceId });
 	await waitFor(() => capIds.every((id) => !isLive(id)), 20000);
 
 	const beforeBad = notices.length;

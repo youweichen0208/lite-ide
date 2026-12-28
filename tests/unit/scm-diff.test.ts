@@ -17,7 +17,7 @@ test("scope diff uses merge base, combines staged/worktree and includes untracke
 		const work = await scmDiff(cwd, { scope: "work" });
 		expect(work.text).toContain("-second\n+working"); expect(work.text).not.toContain("+staged"); expect(work.text).toContain("+new\n");
 		await expect(scmDiff(cwd, { scope: "branch", base: "--output=evil" })).rejects.toThrow();
-	} finally { rmSync(cwd, { recursive: true, force: true }); }
+	} finally { try { rmSync(cwd, { recursive: true, force: true, maxRetries: 15, retryDelay: 200 }); } catch { /* best-effort on Windows */ } }
 });
 
 test("unborn repository compares the final working tree to empty and counts an empty file as zero", async () => {
@@ -31,7 +31,7 @@ test("unborn repository compares the final working tree to empty and counts an e
 		const files = parseUnifiedDiff((await scmDiff(cwd, { scope: "work" })).text);
 		expect(files.map(file => [file.path, file.added, file.removed])).toEqual([["a.txt", 1, 0], ["empty.txt", 0, 0]]);
 		expect(files[0].lines[0].text).toBe("working");
-	} finally { rmSync(cwd, { recursive: true, force: true }); }
+	} finally { try { rmSync(cwd, { recursive: true, force: true, maxRetries: 15, retryDelay: 200 }); } catch { /* best-effort on Windows */ } }
 });
 
 test("odd untracked files do not fail the work view, and large listings are capped", async () => {
@@ -58,7 +58,7 @@ test("odd untracked files do not fail the work view, and large listings are capp
 		expect(performance.now() - started).toBeLessThan(5000);
 		expect(work.omittedUntracked).toBe(1203 - 500);
 		expect(work.text.match(/^diff --git /gm)).toHaveLength(501);
-	} finally { rmSync(cwd, { recursive: true, force: true }); }
+	} finally { try { rmSync(cwd, { recursive: true, force: true, maxRetries: 15, retryDelay: 200 }); } catch { /* best-effort on Windows */ } }
 }, 30000);
 
 test("a diff over the output cap falls back to normal context instead of failing", async () => {
@@ -77,5 +77,5 @@ test("a diff over the output cap falls back to normal context instead of failing
 		expect(branch.text.length).toBeLessThan(10000);
 		const small = await scmDiff(cwd, { scope: "work" });
 		expect(small.reducedContext).toBeUndefined();
-	} finally { rmSync(cwd, { recursive: true, force: true }); }
+	} finally { try { rmSync(cwd, { recursive: true, force: true, maxRetries: 15, retryDelay: 200 }); } catch { /* best-effort on Windows */ } }
 }, 60000);
