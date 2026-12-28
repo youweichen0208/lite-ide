@@ -49,7 +49,7 @@ describe("Python LSP (bundled Pyright)", () => {
 			line: 4,
 			col: 14,
 		});
-		expect(hover.ok).toBe(true);
+		expect(hover.ok, JSON.stringify(hover)).toBe(true);
 		if (hover.ok) {
 			expect(hover.hover?.markdown).toContain("two_sum");
 			expect(hover.status?.language).toBe("python");
@@ -63,7 +63,7 @@ describe("Python LSP (bundled Pyright)", () => {
 			line: 4,
 			col: 14,
 		});
-		expect(def.ok).toBe(true);
+		expect(def.ok, JSON.stringify(def)).toBe(true);
 		if (def.ok) {
 			expect(def.locations.some((loc) => loc.kind === "workspace" && loc.path === "helper.py" && loc.line === 1)).toBe(true);
 		}
@@ -75,7 +75,7 @@ describe("Python LSP (bundled Pyright)", () => {
 			line: 1,
 			col: 6,
 		});
-		expect(refs.ok).toBe(true);
+		expect(refs.ok, JSON.stringify(refs)).toBe(true);
 		if (refs.ok) {
 			expect(refs.locations.some((loc) => loc.kind === "workspace" && loc.path === "solution.py")).toBe(true);
 		}
@@ -85,7 +85,7 @@ describe("Python LSP (bundled Pyright)", () => {
 			cwd: root,
 			path: "solution.py",
 		});
-		expect(syms.ok).toBe(true);
+		expect(syms.ok, JSON.stringify(syms)).toBe(true);
 		if (syms.ok) {
 			expect(syms.symbols.some((s) => s.name === "solve")).toBe(true);
 		}

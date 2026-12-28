@@ -1,4 +1,5 @@
 import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
+import { projectRootKey } from "../dist/server/terminal-registry.js";
 // Exercise the shipped Lite IDE server with the shipped Electron runtime,
 // without relying on the checkout's node_modules.
 import assert from "node:assert/strict";
@@ -104,11 +105,12 @@ try {
 	assert.equal(ready.protocolVersion, PROTOCOL_VERSION);
 
 	const termId = "term-pkg";
+	const wsKey = projectRootKey(cwd);
 	const termOutP = waitFor(m => m.type === "terminal_output" && m.terminalId === termId && /PACKAGED_PTY_OK/.test(m.data ?? ""), 20000);
 	const termListP = waitFor(m => m.type === "terminal_list" && Array.isArray(m.terminals) && m.terminals.some(t => t.id === termId), 15000);
-	ws.send(JSON.stringify({ type: "terminal_create", terminalId: termId, workspaceId: cwd, cwd, cols: 80, rows: 24 }));
+	ws.send(JSON.stringify({ type: "terminal_create", terminalId: termId, workspaceId: wsKey, cwd, cols: 80, rows: 24 }));
 	await termListP;
-	ws.send(JSON.stringify({ type: "terminal_input", workspaceId: cwd, terminalId: termId, data: "echo PACKAGED_PTY_OK\r" }));
+	ws.send(JSON.stringify({ type: "terminal_input", workspaceId: wsKey, terminalId: termId, data: "echo PACKAGED_PTY_OK\r" }));
 	await termOutP;
 	console.log("PASS packaged PTY terminal echoes output");
 

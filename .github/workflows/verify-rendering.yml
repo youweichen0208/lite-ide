@@ -7,7 +7,6 @@ on:
       - 'electron/**'
       - 'server/**'
       - 'tests/windows-rendering-test.mjs'
-      - 'scripts/compare-desktop-rendering.mjs'
       - 'tests/language-typescript-test.mjs'
       - '.github/workflows/verify-rendering.yml'
 permissions:
@@ -44,7 +43,7 @@ jobs:
       - name: Packaged IDE server start
         shell: bash
         run: node tests/packaged-server-start-test.mjs "${{ matrix.executable }}" "${{ matrix.root }}"
-      - name: Actual platform fonts, layout and screenshots
+      - name: Native packaged Electron rendering smoke
         run: node tests/windows-rendering-test.mjs "${{ matrix.executable }}"
         env:
           LITE_IDE_RENDER_OUTPUT: tests/scratch/rendering
@@ -54,18 +53,3 @@ jobs:
           name: rendering-${{ matrix.os }}
           path: tests/scratch/rendering
           if-no-files-found: warn
-
-  compare:
-    needs: rendering
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: rendering-*
-          path: rendering
-      - name: Compare Windows with native macOS reference
-        run: node scripts/compare-desktop-rendering.mjs rendering

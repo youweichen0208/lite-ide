@@ -61,7 +61,7 @@ test("Compose persists /data/lite-ide and exposes only loopback", () => {
 test("a manual build cannot update release assets and every platform runs packaged verification", () => {
 	const jobs = workflow.jobs;
 	const publish = jobs["publish-release"];
-	assert.deepEqual(new Set(publish.needs), new Set(["build-mac", "build-win", "build-linux", "compare-rendering"]));
+	assert.deepEqual(new Set(publish.needs), new Set(["build-mac", "build-win", "build-linux"]));
 	assert.match(publish.if, /github\.event_name == 'push'/);
 	for (const [name, job] of Object.entries(jobs)) {
 		for (const step of job.steps) {

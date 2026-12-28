@@ -270,7 +270,23 @@ try {
 	// 7. Dynamic breakpoints, zero ghost left column in overlay mode, & zero horizontal overflow
 	for (const width of [1440, 1180, 1024, 768]) {
 		await page.setViewportSize({ width, height: 900 });
-		await page.waitForTimeout(80);
+		if (width < 1180) {
+			await page.waitForFunction(
+				() => document.querySelector(".drawer-left")?.getAttribute("data-fluid-drawer") === "overlay",
+				null,
+				{ timeout: 5000 },
+			);
+			await page.waitForFunction(
+				() => {
+					const el = document.querySelector(".ide-main-column");
+					return !!el && el.getBoundingClientRect().x <= 1;
+				},
+				null,
+				{ timeout: 5000 },
+			);
+		} else {
+			await page.waitForTimeout(80);
+		}
 		const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 		assert(overflow <= 1, `Horizontal overflow at ${width}px: ${overflow}`);
 		if (width < 1180) {

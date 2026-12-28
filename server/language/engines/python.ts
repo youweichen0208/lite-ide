@@ -54,8 +54,10 @@ export function resolvePythonLsp(cwd: string, pkgRoot?: string): ResolvedPythonL
 		? [path.join(cwd, ".venv", "Scripts"), path.join(cwd, "venv", "Scripts")]
 		: [path.join(cwd, ".venv", "bin"), path.join(cwd, "venv", "bin")];
 
+	// On Windows, never spawn `.cmd` shims without a shell (Node 22+ throws EINVAL
+	// for CVE-2024-27980). Prefer native `.exe` or fall through to bundled Node pyright.
 	const externalNames = process.platform === "win32"
-		? ["basedpyright-langserver.exe", "basedpyright-langserver.cmd", "pyright-langserver.exe", "pyright-langserver.cmd"]
+		? ["basedpyright-langserver.exe", "pyright-langserver.exe"]
 		: ["basedpyright-langserver", "pyright-langserver"];
 
 	const external = findExecutableOnPath(externalNames, venvBins);
