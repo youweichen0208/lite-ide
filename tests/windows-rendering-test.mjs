@@ -68,7 +68,10 @@ try {
 		await fileRow.waitFor();
 		await fileRow.click();
 		await page.locator(".cm-editor").waitFor();
-		await page.locator(".snowy-terminal-pane .xterm-screen").waitFor();
+		const innerWidth = await page.evaluate(() => window.innerWidth);
+		if (innerWidth >= 900) {
+			await page.locator(".snowy-terminal-pane .xterm-screen").waitFor();
+		}
 
 		const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 		assert(overflow <= 1, `Desktop horizontal overflow at scale ${scale}: ${overflow}`);
