@@ -58,7 +58,13 @@ export async function startIsolatedHarness({ env = {}, cwd, ipc = false, desktop
 		const completion = new Promise(resolve => child.once("close", () => { closed = true; resolve(); }));
 		const stop = async () => {
 			if (closed) return;
-			if (child.pid && child.exitCode === null && child.signalCode === null) child.kill();
+			if (child.pid && child.exitCode === null && child.signalCode === null) {
+				if (process.platform === "win32") {
+					spawn("taskkill", ["/F", "/T", "/PID", String(child.pid)], { stdio: "ignore", windowsHide: true });
+				} else {
+					child.kill();
+				}
+			}
 			const force = setTimeout(() => { if (!closed && child.pid) child.kill("SIGKILL"); }, 45000);
 			try { await completion; } finally { clearTimeout(force); }
 		};

@@ -205,5 +205,5 @@ try {
 	for (const ws of sockets) { try { ws.close(); } catch { /* ignore */ } }
 	await repoServer?.stop();
 	await miniServer?.stop();
-	rmSync(base, { recursive: true, force: true, maxRetries: 10 });
+	try { rmSync(base, { recursive: true, force: true, maxRetries: 15, retryDelay: 200 }); } catch { /* Windows temp dir cleanup best-effort */ }
 }

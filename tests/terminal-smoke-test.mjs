@@ -205,5 +205,7 @@ try {
 	await main(server.port, server);
 } finally {
 	await server?.stop();
-	for (const p of [workdir, dataDir]) rmSync(p, { recursive: true, force: true, maxRetries: 10 });
+	for (const p of [workdir, dataDir]) {
+		try { rmSync(p, { recursive: true, force: true, maxRetries: 15, retryDelay: 200 }); } catch { /* best-effort */ }
+	}
 }

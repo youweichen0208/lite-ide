@@ -88,5 +88,5 @@ try {
 	console.log(`PASS native Electron rendering (${process.platform}, scales=${scales.join(",")})`);
 } finally {
 	try { await app?.close(); } catch { /* ignore */ }
-	rmSync(base, { recursive: true, force: true, maxRetries: 10 });
+	try { rmSync(base, { recursive: true, force: true, maxRetries: 15, retryDelay: 200 }); } catch { /* Windows temp dir cleanup best-effort */ }
 }

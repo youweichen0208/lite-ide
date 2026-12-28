@@ -192,5 +192,5 @@ try {
 } finally {
 	await browser?.close();
 	await server?.stop();
-	rmSync(root, { recursive: true, force: true, maxRetries: 10 });
+	try { rmSync(root, { recursive: true, force: true, maxRetries: 15, retryDelay: 200 }); } catch { /* Windows temp dir cleanup best-effort */ }
 }

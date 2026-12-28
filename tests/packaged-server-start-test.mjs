@@ -128,5 +128,5 @@ try {
 } finally {
 	ws?.close();
 	try { await server?.stop(); }
-	finally { rmSync(temp, { recursive: true, force: true }); }
+	finally { try { rmSync(temp, { recursive: true, force: true, maxRetries: 15, retryDelay: 200 }); } catch { /* best-effort */ } }
 }
