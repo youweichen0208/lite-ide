@@ -69,8 +69,9 @@ async function handleMessage(connection: WidgetConnection, msg: Exclude<WidgetCl
 	if (msg.type === "ping") { connection.send({ type: "pong" }); return; }
 	if (msg.type === "subscribe") {
 		await hub.subscribe(connection, msg.widgetId, msg.frameId);
-		const running = deps.getAgent()?.isRunning?.(connection.scopeRoot, msg.widgetId);
-		if (running !== undefined) connection.send({ type: "agent_event", widgetId: msg.widgetId, event: { type: running ? "agent_start" : "agent_settled", aborted: false } });
+		if (deps.getAgent()?.isRunning?.(connection.scopeRoot, msg.widgetId)) {
+			connection.send({ type: "agent_event", widgetId: msg.widgetId, event: { type: "agent_start" } });
+		}
 		return;
 	}
 	if (msg.type === "unsubscribe") { hub.unsubscribe(connection, msg.frameId); return; }

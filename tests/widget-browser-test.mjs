@@ -92,6 +92,7 @@ try {
 	await page.locator(".widget-new-html button[type=submit]").click();
 	let frame = page.frameLocator(".widget-frame");
 	await frame.locator("#counter").waitFor();
+	assert.equal(first.received.filter(message => message.type === "agent_event" && message.event?.type === "agent_settled").length, 0, "idle subscriptions must not emit completion events");
 	assert.equal(await frame.locator("#counter").textContent(), "Clicked 0");
 	await frame.locator("#counter").click();
 	for (let i = 0; i < 100 && (await frame.locator("#counter").textContent()) !== "Clicked 1"; i++) await page.waitForTimeout(25);
@@ -151,8 +152,10 @@ try {
 	assert.equal(await secondFrame.locator("#counter").textContent(), "Clicked 1");
 	for (let i = 0; i < 100 && (await frame.locator("#people").textContent()) !== "2"; i++) await page.waitForTimeout(25);
 	assert.equal(await frame.locator("#people").textContent(), "2");
+	await second.page.bringToFront();
 	await secondFrame.locator("#counter").click();
-	for (let i = 0; i < 100 && (await frame.locator("#counter").textContent()) !== "Clicked 2"; i++) await page.waitForTimeout(25);
+	await frame.locator("#counter").filter({ hasText: "Clicked 2" }).waitFor();
+	await secondFrame.locator("#counter").filter({ hasText: "Clicked 2" }).waitFor();
 	assert.equal(await frame.locator("#counter").textContent(), "Clicked 2");
 	assert.equal(await secondFrame.locator("#counter").textContent(), "Clicked 2");
 

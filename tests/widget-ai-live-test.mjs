@@ -22,12 +22,16 @@ const agentEvents = [];
 async function waitForSettled(page, start, text) {
 	const deadline = Date.now() + 600_000;
 	while (Date.now() < deadline) {
-		const events = agentEvents.slice(start);
-		const promptIndex = events.findIndex(event => event.type === "user" && event.text === text);
-		const currentEvents = promptIndex >= 0 ? events.slice(promptIndex + 1) : [];
+		const entries = agentEvents.slice(start);
+		const promptIndex = entries.findIndex(entry => entry.event.type === "user" && entry.event.text === text);
+		const promptEntry = promptIndex >= 0 ? entries[promptIndex] : null;
+		const currentEvents = promptEntry
+			? entries.slice(promptIndex + 1).filter(entry => entry.widgetId === promptEntry.widgetId).map(entry => entry.event)
+			: [];
 		const error = currentEvents.find(event => event.type === "agent_error");
 		if (error) throw new Error(`Widget agent failed: ${error.error}`);
-		if (currentEvents.some(event => event.type === "agent_settled")) {
+		const startedIndex = currentEvents.findIndex(event => event.type === "agent_start");
+		if (startedIndex >= 0 && currentEvents.slice(startedIndex + 1).some(event => event.type === "agent_settled")) {
 			const domError = page.locator(".widget-agent-message.error, .widget-agent-error");
 			if (await domError.count()) throw new Error(`Widget agent failed: ${await domError.allTextContents()}`);
 			return;
@@ -69,7 +73,7 @@ try {
 			try {
 				const message = JSON.parse(String(payload));
 				if (message.type === "agent_event") {
-					agentEvents.push(message.event);
+					agentEvents.push({ widgetId: message.widgetId, event: message.event });
 					if (message.event.type !== "text_delta") console.log("Widget agent:", message.event.type, message.event.label ?? "");
 				}
 			} catch {}

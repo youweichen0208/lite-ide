@@ -20,6 +20,7 @@ interface AgentEntry {
 	session: AgentSession;
 	unsubscribe(): void;
 	running: boolean;
+	aborted: boolean;
 	run: Promise<void> | null;
 }
 
@@ -123,7 +124,7 @@ export class WidgetAgentManager implements WidgetAgentHost {
 			session.dispose();
 			throw new Error("Widget agent is stopped");
 		}
-		const entry: AgentEntry = { session, running: false, run: null, unsubscribe: () => {} };
+		const entry: AgentEntry = { session, running: false, aborted: false, run: null, unsubscribe: () => {} };
 		entry.unsubscribe = session.subscribe(event => {
 			if (event.type === "agent_start") {
 				entry.running = true;
@@ -139,8 +140,7 @@ export class WidgetAgentManager implements WidgetAgentHost {
 			} else if (event.type === "compaction_end" && event.errorMessage) {
 				this.hub.emitAgent(scopeRoot, widgetId, { type: "agent_error", error: agentError(event.errorMessage) });
 			} else if (event.type === "agent_settled") {
-				entry.running = false;
-				this.hub.emitAgent(scopeRoot, widgetId, { type: "agent_settled", aborted: event.aborted });
+				entry.aborted ||= event.aborted;
 			}
 		});
 		this.entries.set(entryKey, entry);
@@ -152,6 +152,7 @@ export class WidgetAgentManager implements WidgetAgentHost {
 		const entry = await this.ensure(scopeRoot, widgetId);
 		if (entry.running) throw new Error("Widget agent is already running");
 		entry.running = true;
+		entry.aborted = false;
 		this.hub.emitAgent(scopeRoot, widgetId, { type: "user", text });
 		entry.run = (async () => {
 			try {
@@ -160,7 +161,7 @@ export class WidgetAgentManager implements WidgetAgentHost {
 				this.hub.emitAgent(scopeRoot, widgetId, { type: "agent_error", error: agentError(error) });
 			} finally {
 				entry.running = false;
-				this.hub.emitAgent(scopeRoot, widgetId, { type: "agent_settled", aborted: false });
+				this.hub.emitAgent(scopeRoot, widgetId, { type: "agent_settled", aborted: entry.aborted });
 				entry.run = null;
 			}
 		})();
@@ -168,7 +169,10 @@ export class WidgetAgentManager implements WidgetAgentHost {
 
 	async stop(scopeRoot: string, widgetId: string): Promise<void> {
 		const entry = this.entries.get(key(scopeRoot, widgetId));
-		if (entry?.running) await entry.session.abort();
+		if (entry?.running) {
+			entry.aborted = true;
+			await entry.session.abort();
+		}
 	}
 
 	isRunning(scopeRoot: string, widgetId: string): boolean {
