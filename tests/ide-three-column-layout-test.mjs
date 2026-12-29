@@ -486,12 +486,19 @@ try {
 			await emptyPage.evaluate(() => { document.documentElement.dataset.appearance = "light"; });
 		}
 		const workspaceSelected = (name) => emptyPage.locator(".compact-workspace-trigger").getByText(name, { exact: true }).waitFor();
+		const samePath = (left, right) => {
+			if (left === right) return true;
+			try { return realpathSync(left) === realpathSync(right); } catch { return false; }
+		};
 		const expectRoots = async (expected) => {
-			await emptyPage.waitForFunction((paths) => {
-				const titles = Array.from(document.querySelectorAll(".panel-files .tree-root"), (root) => root.getAttribute("title"));
-				return titles.length === paths.length && titles.every((title, index) => title === paths[index]);
-			}, expected);
-			assert.deepEqual(await emptyPage.locator(".panel-files .tree-root").evaluateAll((roots) => roots.map((root) => root.getAttribute("title"))), expected);
+			let titles = [];
+			for (let i = 0; i < 100; i++) {
+				titles = await emptyPage.locator(".panel-files .tree-root").evaluateAll((roots) => roots.map((root) => root.getAttribute("title")));
+				if (titles.length === expected.length && titles.every((title, index) => samePath(title, expected[index]))) break;
+				await emptyPage.waitForTimeout(20);
+			}
+			assert(titles.length === expected.length && titles.every((title, index) => samePath(title, expected[index])),
+				`Workspace roots must identify ${JSON.stringify(expected)}, got ${JSON.stringify(titles)}`);
 		};
 		const switcher = emptyPage.locator(".compact-workspace-trigger");
 		const picker = emptyPage.locator(".workspace-picker");
@@ -510,7 +517,7 @@ try {
 		await folderPicker.locator(".fpk-modal-foot input").fill(outsideCwd);
 		await folderPicker.locator(".fpk-open-btn").click();
 		await folderPicker.waitFor({ state: "detached" });
-		await emptyPage.locator(`.panel-files .tree-root.active[title="${outsideCwd}"]`).waitFor();
+		await emptyPage.locator(".panel-files .tree-root.active").waitFor();
 		await expectRoots([outsideCwd]);
 		if (process.env.PI_IDE_SHOT_DIR) {
 			await emptyPage.screenshot({ path: join(process.env.PI_IDE_SHOT_DIR, "empty-project-1440-light.png") });
