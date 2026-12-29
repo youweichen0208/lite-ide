@@ -65,6 +65,8 @@ const HELP = `lite-ide v${pkg.version} — lightweight Web & Electron IDE workbe
   lite-ide server start|stop|restart|status [选项]
   lite-ide server quiesce [选项]        进入排空模式：拒绝新的编辑/连接，存量操作继续跑完
   lite-ide server unquiesce [选项]      解除排空模式，恢复接收新请求
+  lite-ide widget <子命令>              从终端操作当前 Workspace 的 Widgets（list/make/read/write/edit/open/state/change-state/errors/frames/run/mcp-config）
+  lite-ide widget-mcp                   启动 stdio MCP Server（供 Claude Code / omp / pi 接入 Widgets）
   lite-ide --version / --help
 
 server 选项:
@@ -1434,6 +1436,14 @@ async function main() {
 	}
 	if (first === "server") {
 		await serverCmd(argv.slice(1));
+		return;
+	}
+	if (first === "widget" || first === "widget-mcp") {
+		const cliEntry = join(BIN_DIR, "..", "dist", "server", "widgets", "cli.js");
+		if (!existsSync(cliEntry)) fail(`缺少服务端构建产物: ${cliEntry}（请先执行 npm run build）`);
+		const { runWidgetCli, runWidgetMcpCli } = await import(pathToFileURL(cliEntry).href);
+		if (first === "widget-mcp") await runWidgetMcpCli();
+		else await runWidgetCli(argv.slice(1), { binPath: fileURLToPath(import.meta.url) });
 		return;
 	}
 	// One-shot server with optional --port/--cwd/--data-dir overrides.

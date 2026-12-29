@@ -46,11 +46,16 @@ export class WidgetHub {
 	private readonly frameRecords = new Map<string, FrameRecord>();
 	private readonly pendingRuns = new Map<string, PendingRun>();
 	private readonly frameErrors = new Map<string, string[]>();
+	private readonly lastOpenedByScope = new Map<string, string>();
 
 	constructor(readonly store: WidgetStore) {}
 
+	private scopeKey(scopeRoot: string): string {
+		try { return realpathSync(scopeRoot); } catch { return scopeRoot; }
+	}
+
 	private errorKey(scopeRoot: string, widgetId: string): string {
-		return `${realpathSync(scopeRoot)}\0${widgetId}`;
+		return `${this.scopeKey(scopeRoot)}\0${widgetId}`;
 	}
 
 	private people(scopeRoot: string, widgetId: string): WidgetPresence[] {
@@ -144,10 +149,16 @@ export class WidgetHub {
 			}
 		}
 		this.frameErrors.delete(this.errorKey(scopeRoot, widgetId));
+		const key = this.scopeKey(scopeRoot);
+		if (this.lastOpenedByScope.get(key) === widgetId) this.lastOpenedByScope.delete(key);
 		for (const connection of this.connections) {
 			if (sameScope(connection.scopeRoot, scopeRoot)) connection.send({ type: "widget_deleted", widgetId });
 		}
 		await this.broadcastList(scopeRoot);
+	}
+
+	connect(connection: WidgetConnection): void {
+		this.connections.add(connection);
 	}
 
 	async subscribe(connection: WidgetConnection, widgetId: string, frameId: string): Promise<void> {
@@ -230,9 +241,14 @@ export class WidgetHub {
 	}
 
 	open(scopeRoot: string, widgetId: string): void {
+		this.lastOpenedByScope.set(this.scopeKey(scopeRoot), widgetId);
 		for (const connection of this.connections) {
 			if (sameScope(connection.scopeRoot, scopeRoot)) connection.send({ type: "widget_open", widgetId });
 		}
+	}
+
+	lastOpened(scopeRoot: string): string | undefined {
+		return this.lastOpenedByScope.get(this.scopeKey(scopeRoot));
 	}
 
 	emitAgent(scopeRoot: string, widgetId: string, event: JsonObject): void {
@@ -299,5 +315,6 @@ export class WidgetHub {
 		}
 		this.frameRecords.clear();
 		this.frameErrors.clear();
+		this.lastOpenedByScope.clear();
 	}
 }

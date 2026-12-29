@@ -58,7 +58,10 @@ export class TerminalRegistry {
 
 	/** `emitFor` binds a manager's output to its workspace so the server can tag
 	 *  every terminal message with the workspace it belongs to. */
-	constructor(private readonly emitFor: (key: ProjectRootKey) => (msg: ServerMessage) => void) {}
+	constructor(
+		private readonly emitFor: (key: ProjectRootKey) => (msg: ServerMessage) => void,
+		private readonly envForWorkspace?: (key: ProjectRootKey) => Record<string, string>,
+	) {}
 
 	/** The workspace's manager, created on first use. */
 	ensure(key: ProjectRootKey, allowedRoots?: string[]): TerminalManager {
@@ -71,7 +74,7 @@ export class TerminalRegistry {
 		const manager = new TerminalManager(this.emitFor(key), key, {
 			live: () => this.liveCount(),
 			max: MAX_LIVE_TERMINALS_TOTAL,
-		}, allowedRoots);
+		}, allowedRoots, this.envForWorkspace ? () => this.envForWorkspace!(key) : undefined);
 		this.slots.set(key, { manager, lastUsedAt: Date.now() });
 		return manager;
 	}

@@ -149,8 +149,14 @@ export function handleWidgetSocket(ws: WebSocket, deps: WidgetRouteDeps): void {
 				if (connection) return;
 				client = activeClient(deps, msg.clientId);
 				connection = { clientId: msg.clientId, scopeRoot: scopeRoot(client), send };
+				deps.hub.connect(connection);
 				send({ type: "ready", protocolVersion: 1 });
-				send({ type: "widget_list", widgets: await deps.hub.list(connection.scopeRoot) });
+				const widgets = await deps.hub.list(connection.scopeRoot);
+				send({ type: "widget_list", widgets });
+				const lastOpened = deps.hub.lastOpened(connection.scopeRoot);
+				if (lastOpened && widgets.some((widget) => widget.id === lastOpened)) {
+					send({ type: "widget_open", widgetId: lastOpened });
+				}
 				return;
 			}
 			if (!connection || !client) return;

@@ -30,7 +30,7 @@ export function WidgetFrame({ source, frameId, state, presence, active, onStateC
 	const [download, setDownload] = useState<PendingDownload | null>(null);
 	const document = useMemo(() => widgetFrameDocument(source.html, source.widget.id, frameId), [source.html, source.widget.id, frameId]);
 	const post = (type: string, payload: Record<string, unknown> = {}) => {
-		iframeRef.current?.contentWindow?.postMessage({ channel: "lite-widget-host", widgetId: source.widget.id, frameId, type, ...payload }, "*");
+		iframeRef.current?.contentWindow?.postMessage({ ...payload, channel: "lite-widget-host", widgetId: source.widget.id, frameId, type }, "*");
 	};
 	const postRef = useRef(post);
 	postRef.current = post;
@@ -71,7 +71,7 @@ export function WidgetFrame({ source, frameId, state, presence, active, onStateC
 		const listener = (event: Event) => {
 			const message = (event as CustomEvent<{ runId: string; widgetId: string; frameId: string; code: string }>).detail;
 			if (message.widgetId !== source.widget.id || message.frameId !== frameId) return;
-			postRef.current("lite_run", message);
+			postRef.current("lite_run", { runId: message.runId, code: message.code });
 		};
 		window.addEventListener("lite-widget:run", listener);
 		return () => window.removeEventListener("lite-widget:run", listener);

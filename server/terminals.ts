@@ -483,6 +483,7 @@ export class TerminalManager {
 		 *  cap we REFUSE the spawn instead of evicting someone else's shell. */
 		private readonly quota?: { live: () => number; max: number },
 		allowedRoots: string[] = [workspaceRoot],
+		private readonly extraEnv?: () => Record<string, string>,
 	) {
 		this.setAllowedRoots(allowedRoots);
 	}
@@ -650,12 +651,14 @@ export class TerminalManager {
 			const { shell, args } = forceBash ? resolveBashShell() : resolveShell();
 			pathStyle = terminalPathStyle(shell);
 			waitForBash = isWindows && args.includes("-i");
+			const spawnEnv = { ...shellEnv(), ...(this.extraEnv?.() ?? {}) };
+			delete spawnEnv.LITE_IDE_TOKEN;
 			pty = spawn(shell, args, {
 				name: "xterm-256color",
 				cols: Math.max(2, Math.floor(cols) || 80),
 				rows: Math.max(2, Math.floor(rows) || 24),
 				cwd: abs,
-				env: shellEnv(),
+				env: spawnEnv,
 			});
 		} catch (err) {
 			const helper = brokenSpawnHelper();

@@ -48,6 +48,7 @@ import { WidgetHub } from "./widgets/hub.js";
 import { WidgetStore } from "./widgets/store.js";
 import { handleWidgetSocket, installWidgetRoutes } from "./widgets/routes.js";
 import { WidgetAgentManager } from "./widgets/agent-session.js";
+import { WidgetBridge } from "./widgets/bridge.js";
 import type { ClientMessage, ServerMessage } from "./protocol.js";
 
 const PORT = Number(process.env.PORT ?? 8787);
@@ -158,12 +159,26 @@ let quiesced = false;
 let quiescedSince: number | undefined;
 let shuttingDown = false;
 
-const terminalRegistry = new TerminalRegistry((key) => (msg) => {
-	const tagged: ServerMessage = "workspaceId" in msg ? msg : { ...msg, workspaceId: key } as ServerMessage;
-	for (const client of clientsById.values()) {
-		client.broadcastIfWorkspace(key, tagged);
-	}
+const widgetHub = new WidgetHub(new WidgetStore(DATA_DIR));
+const widgetAgent = new WidgetAgentManager(widgetHub);
+const widgetBridge = new WidgetBridge({
+	hub: widgetHub,
+	dataDir: DATA_DIR,
+	port: PORT,
+	isQuiesced: () => quiesced,
+	disposeWidgetAgent: (scopeRoot, widgetId) => widgetAgent.disposeWidget(scopeRoot, widgetId),
 });
+const cliBinPath = join(pkgRoot, "bin", "lite-ide.mjs");
+
+const terminalRegistry = new TerminalRegistry(
+	(key) => (msg) => {
+		const tagged: ServerMessage = "workspaceId" in msg ? msg : { ...msg, workspaceId: key } as ServerMessage;
+		for (const client of clientsById.values()) {
+			client.broadcastIfWorkspace(key, tagged);
+		}
+	},
+	(key) => widgetBridge.envForScope(key, existsSync(cliBinPath) ? cliBinPath : undefined),
+);
 
 const languageMgr = new LanguageManager({
 	dataDir: DATA_DIR,
@@ -177,8 +192,6 @@ const languageMgr = new LanguageManager({
 	},
 });
 const pythonRunner = new PythonRunManager();
-const widgetHub = new WidgetHub(new WidgetStore(DATA_DIR));
-const widgetAgent = new WidgetAgentManager(widgetHub);
 
 onWorkspaceFileSaved((cwd, absPath) => {
 	languageMgr.notifyFilesChanged(cwd, [absPath]);
@@ -651,6 +664,7 @@ async function shutdown(): Promise<void> {
 	clearInterval(heartbeatTimer);
 	clearInterval(clientReaper);
 	stopControl();
+	widgetBridge.close();
 	unwatchWorkspaces();
 	pythonRunner.dispose();
 	await widgetAgent.dispose();

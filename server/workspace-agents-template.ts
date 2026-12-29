@@ -29,6 +29,17 @@ export const WORKSPACE_AGENTS_TEMPLATE = `# Workspace 工程指南
 - **视觉 / 性能证据**：按需附 UI 实测截图或几何检查结果、性能优化前后同条件量化对比。
 - **统一交付落点**：完成实现与验证后，有 Artifact 目录时把 Walkthrough 追加到保存已批准 Plan 的**同一文件** \`walkthrough.md\`；同一任务后续修订更新该文件的 Plan 部分，后续实施结果继续写入该文件，不另建 \`plan.md\`、第二份 Walkthrough 或兼容别名。无 Artifact 目录时，Plan 与 Walkthrough 都在对话内交付，不向目标 Git 仓库写入临时任务文件。若 \`walkthrough.md\` 已存在且能确认属于当前任务，保留既有内容并更新对应部分；无法确认归属时不覆盖文件，改在对话交付并明确报告 Artifact 未落盘。
 
+## Lite IDE Widgets（终端 Agent 接入）
+
+在 Lite IDE 内置终端中运行时，环境会自动注入当前 Workspace 专属的 \`LITE_IDE_WIDGET_BRIDGE\`、\`LITE_IDE_WIDGET_TOKEN\` 与 \`LITE_IDE_BIN\`，\`Claude Code\` / \`omp\` / \`pi\` 可直接操控中间画布的沙箱化 HTML Widgets：
+
+- **CLI 方式（零配置，立即可用）**：
+  - 列出 / 创建并打开：\`node "$LITE_IDE_BIN" widget list\` / \`node "$LITE_IDE_BIN" widget make --name "名称" --file widget.html\`
+  - 读取 / 覆盖 / 局部修改：\`widget read <id>\`、\`widget write <id> --file widget.html\`、\`widget edit <id> --old "..." --new "..."\`
+  - 共享状态同步：\`widget state <id>\`、\`widget change-state <id> --set key.sub='"value"'\`
+  - 调试与画面回读：\`widget errors <id>\`、\`widget frames <id>\`、\`widget run <id> --code "return ..."\`
+- **MCP 方式（标准 stdio MCP Server）**：运行 \`node "$LITE_IDE_BIN" widget mcp-config\` 获取 \`Claude Code\` / \`omp\` / \`pi\` 接入配置（命令为 \`node "$LITE_IDE_BIN" widget-mcp\`）。
+
 ## 持续维护
 
 - 从真实源码、manifest 与 CI 配置补充项目入口和验证命令；禁止写入未核实路径或脚本。
