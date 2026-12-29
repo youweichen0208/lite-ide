@@ -123,13 +123,13 @@ try {
 			assert(!terminalLines.includes(dropOutput), "Electron drop must not execute the command before manual Enter");
 			await page.keyboard.press("Enter");
 			await page.waitForFunction(expected => document.querySelector(".snowy-terminal-pane .term-xterm")?.__xtermLines?.().includes(expected), dropOutput);
-			const resizeBox = await terminalResizer.boundingBox();
-			const resizeX = resizeBox.x + resizeBox.width / 2, resizeY = resizeBox.y + resizeBox.height / 2;
-			await page.mouse.move(resizeX, resizeY);
-			await page.mouse.down();
-			await page.mouse.move(resizeX + 320, resizeY, { steps: 5 });
-			await page.mouse.up();
-			await page.waitForFunction(() => document.querySelector(".ide-terminal-resizer")?.getAttribute("aria-valuenow") === "440");
+			await terminalResizer.focus();
+			await page.keyboard.press("End");
+			await page.waitForFunction(() => document.querySelector(".ide-terminal-resizer")?.getAttribute("aria-valuenow") === "320");
+			for (let width = 344; width <= 440; width += 24) {
+				await page.keyboard.press("ArrowLeft");
+				await page.waitForFunction(expected => document.querySelector(".ide-terminal-resizer")?.getAttribute("aria-valuenow") === String(expected), width);
+			}
 		}
 
 		const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
