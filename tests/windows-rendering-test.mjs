@@ -8,7 +8,8 @@ import { _electron as electron } from "playwright-core";
 import { testEnv } from "./lib/test-env.mjs";
 import { workspaceFixture } from "./lib/workbench-navigation.mjs";
 
-const base = mkdtempSync(join(process.platform === "win32" ? tmpdir() : "/tmp", "r-"));
+const testTemp = process.platform === "win32" ? (process.env.RUNNER_TEMP || tmpdir()) : "/tmp";
+const base = mkdtempSync(join(testTemp, "r-"));
 const cwd = join(base, "project");
 const output = resolve(process.env.LITE_IDE_RENDER_OUTPUT || "tests/scratch/rendering");
 mkdirSync(cwd, { recursive: true });
@@ -85,12 +86,13 @@ try {
 		const innerWidth = await page.evaluate(() => window.innerWidth);
 		if (innerWidth >= 900) {
 			await page.locator(".snowy-terminal-pane .xterm-screen").waitFor();
+			const dropOutput = `DROP_OK:${dropPath}`;
 			const terminalResizer = page.locator(".ide-terminal-resizer");
 			await terminalResizer.focus();
 			await page.keyboard.press("Home");
 			for (let i = 0; i < 19; i++) await page.keyboard.press("ArrowLeft");
-			for (let i = 0; i < 100 && !terminalResizes.some(msg => msg.cols >= 80); i++) await sleep(20);
-			assert(terminalResizes.some(msg => msg.cols >= 80), "Electron terminal must be wide enough for an exact DROP_OK line");
+			for (let i = 0; i < 100 && !terminalResizes.some(msg => msg.cols > dropOutput.length); i++) await sleep(20);
+			assert(terminalResizes.some(msg => msg.cols > dropOutput.length), "Electron terminal must be wide enough for an exact DROP_OK line");
 			for (let i = 0; i < 100 && !terminalLists.some(msg => msg.terminals.length > 0 && msg.terminals.every(item => item.pathStyle)); i++) {
 				await sleep(20);
 			}
@@ -106,7 +108,6 @@ try {
 			});
 			const fileInput = page.locator("#terminal-drop-test-file");
 			await fileInput.setInputFiles(dropPath);
-			const dropOutput = `DROP_OK:${dropPath}`;
 			await page.locator(".snowy-terminal-pane .xterm-helper-textarea").focus();
 			await page.keyboard.type("node -p \"'DROP_OK:' + process.argv[1]\" ");
 			await page.locator(".snowy-terminal-pane .term-xterm").evaluate((host) => {

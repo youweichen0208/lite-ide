@@ -15,7 +15,8 @@ import { CHROME_PATH } from "./lib/chrome.mjs";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 import { workspaceFixture } from "./lib/workbench-navigation.mjs";
 
-const root = mkdtempSync(join(process.platform === "win32" ? tmpdir() : "/tmp", "s-"));
+const testTemp = process.platform === "win32" ? (process.env.RUNNER_TEMP || tmpdir()) : "/tmp";
+const root = mkdtempSync(join(testTemp, "s-"));
 const cwd = join(root, "demo");
 const outsideCwd = join(root, "outside-project");
 mkdirSync(join(cwd, "src"), { recursive: true });
@@ -159,20 +160,20 @@ try {
 	assert(Math.abs(explorerCard.y - editorCard.y) <= 1 && Math.abs(editorCard.y - terminalCard.y) <= 1,
 		`All three floating cards must align flush at top (left=${explorerCard.y}, editor=${editorCard.y}, term=${terminalCard.y})`);
 
+	const dropOutput = `DROP_OK:${dropPath}`;
 	const terminalResizer = page.locator(".ide-terminal-resizer");
 	await terminalResizer.focus();
 	await page.keyboard.press("Home");
 	for (let i = 0; i < 19; i++) await page.keyboard.press("ArrowLeft");
-	for (let i = 0; i < 100 && !terminalRequests.some(msg => msg.type === "terminal_resize" && msg.cols >= 80); i++) {
+	for (let i = 0; i < 100 && !terminalRequests.some(msg => msg.type === "terminal_resize" && msg.cols > dropOutput.length); i++) {
 		await page.waitForTimeout(20);
 	}
-	assert(terminalRequests.some(msg => msg.type === "terminal_resize" && msg.cols >= 80), "terminal must be wide enough for an exact DROP_OK line");
+	assert(terminalRequests.some(msg => msg.type === "terminal_resize" && msg.cols > dropOutput.length), "terminal must be wide enough for an exact DROP_OK line");
 	for (let i = 0; i < 100 && !terminalLists.some(msg => msg.terminals.length > 0 && msg.terminals.every(item => item.pathStyle)); i++) {
 		await page.waitForTimeout(20);
 	}
 	assert(terminalLists.some(msg => msg.terminals.length > 0 && msg.terminals.every(item => item.pathStyle)),
 		"terminal_list must expose the selected shell's pathStyle before a drop");
-	const dropOutput = `DROP_OK:${dropPath}`;
 	await page.locator(".snowy-terminal-pane .xterm-helper-textarea").focus();
 	await page.keyboard.type("node -p \"'DROP_OK:' + process.argv[1]\" ");
 	await page.locator(".snowy-terminal-pane .term-xterm").evaluate((host, uri) => {
