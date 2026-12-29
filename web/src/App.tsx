@@ -660,7 +660,12 @@ function WorkbenchInner({ workbench, send, dismissNotice, pushNotice, terminal, 
 									</div>
 									{widgetsLoaded && <div className="workbench-document-slot widget-studio-slot" hidden={!widgetsOpen}>
 										<Suspense fallback={<div className="fp-empty">{t("loading")}</div>}>
-											<WidgetStudio scopeKey={workbench.state?.workspaceRoot ?? cwd} active={widgetsOpen} onClose={() => setWidgetsOpen(false)} />
+											<WidgetStudio
+												scopeKey={workbench.state?.workspaceRoot ?? cwd}
+												active={widgetsOpen}
+												onActivate={() => { closeReview(); setWidgetsOpen(true); }}
+												onClose={() => setWidgetsOpen(false)}
+											/>
 										</Suspense>
 									</div>}
 								</div>

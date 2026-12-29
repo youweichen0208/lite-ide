@@ -27,19 +27,20 @@ interface WidgetsState {
 	presence: WidgetPresence[];
 	agentEvents: WidgetAgentEntry[];
 	agentRunning: boolean;
+	frameErrors: string[];
 	error: string;
 }
 
 const EMPTY_STATE: WidgetStateSnapshot = { revision: 0, value: {} };
-const EMPTY_WIDGET_HTML = "<!doctype html><meta charset=\"utf-8\"><style>body{font:16px system-ui;padding:24px}</style><main>Ask AI to build this widget.</main>";
+const EMPTY_WIDGET_HTML = "<!doctype html><meta charset=\"utf-8\"><style>:root{color-scheme:light dark}html,body{height:100%;margin:0}body{display:grid;place-items:center;font:14px/1.6 Inter,system-ui,sans-serif;color:GrayText;background:Canvas}main{padding:14px 20px;border:1px solid color-mix(in srgb,CanvasText 12%,transparent);border-radius:12px;background:color-mix(in srgb,CanvasText 3%,Canvas)}</style><main>Ask AI to build this widget.</main>";
 let agentEventSeq = 1;
 
 function messageRequestId(message: WidgetClientMessage): string | null {
 	return "requestId" in message ? message.requestId : null;
 }
 
-export function useWidgets(scopeKey: string, visible: boolean) {
-	const [state, setState] = useState<WidgetsState>({ status: "connecting", widgets: [], selectedId: null, source: null, state: EMPTY_STATE, presence: [], agentEvents: [], agentRunning: false, error: "" });
+export function useWidgets(scopeKey: string, visible: boolean, onRequestOpen?: () => void) {
+	const [state, setState] = useState<WidgetsState>({ status: "connecting", widgets: [], selectedId: null, source: null, state: EMPTY_STATE, presence: [], agentEvents: [], agentRunning: false, frameErrors: [], error: "" });
 	const wsRef = useRef<WebSocket | null>(null);
 	const selectedRef = useRef<string | null>(null);
 	const sourceRef = useRef<WidgetSource | null>(null);
@@ -49,6 +50,8 @@ export function useWidgets(scopeKey: string, visible: boolean) {
 	const openRef = useRef<(widgetId: string) => Promise<void>>(async () => {});
 	const visibleRef = useRef(visible);
 	visibleRef.current = visible;
+	const onRequestOpenRef = useRef(onRequestOpen);
+	onRequestOpenRef.current = onRequestOpen;
 
 	const select = useCallback((widgetId: string | null) => {
 		const changed = selectedRef.current !== widgetId;
@@ -65,6 +68,7 @@ export function useWidgets(scopeKey: string, visible: boolean) {
 			presence: [],
 			agentEvents: changed ? [] : previous.agentEvents,
 			agentRunning: changed ? false : previous.agentRunning,
+			frameErrors: changed ? [] : previous.frameErrors,
 			error: "",
 		}));
 	}, []);
@@ -113,7 +117,7 @@ export function useWidgets(scopeKey: string, visible: boolean) {
 		let retry: ReturnType<typeof setTimeout> | null = null;
 		let attempt = 0;
 		select(null);
-		setState({ status: "connecting", widgets: [], selectedId: null, source: null, state: EMPTY_STATE, presence: [], agentEvents: [], agentRunning: false, error: "" });
+		setState({ status: "connecting", widgets: [], selectedId: null, source: null, state: EMPTY_STATE, presence: [], agentEvents: [], agentRunning: false, frameErrors: [], error: "" });
 		const connect = () => {
 			if (cancelled || !scopeKey) return;
 			const protocol = location.protocol === "https:" ? "wss:" : "ws:";
@@ -143,7 +147,14 @@ export function useWidgets(scopeKey: string, visible: boolean) {
 				}
 				switch (message.type) {
 					case "widget_list":
-						setState(previous => ({ ...previous, widgets: message.widgets }));
+						setState(previous => {
+							const active = previous.source && message.widgets.find(widget => widget.id === previous.source?.widget.id);
+							return {
+								...previous,
+								widgets: message.widgets,
+								source: active && previous.source ? { ...previous.source, widget: active } : previous.source,
+							};
+						});
 						break;
 					case "widget_state":
 						if (selectedRef.current === message.widgetId) {
@@ -155,13 +166,18 @@ export function useWidgets(scopeKey: string, visible: boolean) {
 						if (selectedRef.current === message.widgetId) setState(previous => ({ ...previous, presence: message.people }));
 						break;
 					case "widget_version":
-						setState(previous => ({ ...previous, widgets: previous.widgets.map(widget => widget.id === message.widgetId ? message.widget : widget) }));
+						setState(previous => ({
+							...previous,
+							widgets: previous.widgets.map(widget => widget.id === message.widgetId ? message.widget : widget),
+							frameErrors: selectedRef.current === message.widgetId ? [] : previous.frameErrors,
+						}));
 						if (selectedRef.current === message.widgetId) void read(message.widgetId).catch(error => setState(previous => ({ ...previous, error: error.message })));
 						break;
 					case "widget_deleted":
 						if (selectedRef.current === message.widgetId) select(null);
 						break;
 					case "widget_open":
+						onRequestOpenRef.current?.();
 						void openRef.current(message.widgetId).catch(error => setState(previous => ({ ...previous, error: error.message })));
 						break;
 					case "widget_run":
@@ -171,10 +187,12 @@ export function useWidgets(scopeKey: string, visible: boolean) {
 						if (selectedRef.current !== message.widgetId) break;
 						const event = message.event;
 						const eventType = event && typeof event === "object" && !Array.isArray(event) && "type" in event ? event.type : "";
+						const errorText = eventType === "error" && event && typeof event === "object" && !Array.isArray(event) && "error" in event ? String(event.error ?? "") : "";
 						setState(previous => ({
 							...previous,
 							agentEvents: [...previous.agentEvents, { seq: agentEventSeq++, event }].slice(-300),
 							agentRunning: eventType === "agent_start" ? true : eventType === "agent_settled" || eventType === "agent_error" ? false : previous.agentRunning,
+							frameErrors: errorText && !previous.frameErrors.includes(errorText) ? [...previous.frameErrors, errorText].slice(-10) : previous.frameErrors,
 						}));
 						break;
 					}
@@ -254,8 +272,8 @@ export function useWidgets(scopeKey: string, visible: boolean) {
 		await request({ type: "rollback", requestId: randomUuid(), widgetId, version });
 	}, [request]);
 
-	const rename = useCallback(async (name: string): Promise<void> => {
-		const widgetId = selectedRef.current;
+	const rename = useCallback(async (name: string, targetWidgetId?: string): Promise<void> => {
+		const widgetId = targetWidgetId ?? selectedRef.current;
 		if (!widgetId) return;
 		await request({ type: "rename", requestId: randomUuid(), widgetId, name });
 	}, [request]);
@@ -278,6 +296,7 @@ export function useWidgets(scopeKey: string, visible: boolean) {
 
 	const runResult = useCallback((message: Extract<WidgetClientMessage, { type: "run_result" }>) => sendRaw(message), [sendRaw]);
 	const stop = useCallback(() => { if (selectedRef.current) sendRaw({ type: "agent_stop", widgetId: selectedRef.current }); }, [sendRaw]);
+	const clearFrameErrors = useCallback(() => setState(previous => ({ ...previous, frameErrors: [] })), []);
 
 	return {
 		...state,
@@ -293,6 +312,7 @@ export function useWidgets(scopeKey: string, visible: boolean) {
 		setPresence,
 		sendToAgent,
 		reportError,
+		clearFrameErrors,
 		runResult,
 		prompt,
 		stop,

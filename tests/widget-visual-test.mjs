@@ -44,20 +44,26 @@ try {
 			const geometry = await page.evaluate(() => {
 				const studio = document.querySelector(".widget-studio").getBoundingClientRect();
 				const canvas = document.querySelector(".widget-canvas-area").getBoundingClientRect();
-				const agent = document.querySelector(".widget-agent-panel").getBoundingClientRect();
 				return {
 					viewport: innerWidth,
 					pageWidth: document.documentElement.scrollWidth,
 					studio: { x: studio.x, width: studio.width, height: studio.height },
 					canvasWidth: canvas.width,
-					agentWidth: agent.width,
+					agentCount: document.querySelectorAll(".widget-agent-panel").length,
 				};
 			});
 			assert(geometry.pageWidth <= width, `horizontal overflow at ${width}/${theme}: ${JSON.stringify(geometry)}`);
 			assert(geometry.studio.width > 300 && geometry.studio.height > 400, `Studio collapsed at ${width}/${theme}`);
-			assert(geometry.canvasWidth > 200, `canvas collapsed at ${width}/${theme}: ${geometry.canvasWidth}`);
-			assert(geometry.agentWidth >= 270, `agent collapsed at ${width}/${theme}: ${geometry.agentWidth}`);
+			assert(geometry.canvasWidth >= geometry.studio.width - 2, `canvas must span full studio width at ${width}/${theme}: ${JSON.stringify(geometry)}`);
+			assert.equal(geometry.agentCount, 0, `duplicate AI sidebar must be removed at ${width}/${theme}`);
 			await page.screenshot({ path: join(shots, `widget-${width}-${theme}.png`), fullPage: true });
+			if (width === 1440) {
+				await page.locator(".widget-picker-trigger").first().click();
+				await page.locator(".widget-picker").waitFor();
+				await page.screenshot({ path: join(shots, `widget-picker-${theme}.png`), fullPage: true });
+				await page.keyboard.press("Escape");
+				await page.locator(".widget-picker").waitFor({ state: "detached" });
+			}
 		}
 	}
 	console.log(`PASS Widget visual geometry at 1440/1180/768 in light and dark themes; screenshots: ${shots}`);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
@@ -47,8 +47,9 @@ async function createPage() {
 	return { page, ...traffic };
 }
 
-async function openCounter(page) {
-	await page.locator(".widget-gallery-controls select").selectOption({ label: "Persistence Counter" });
+async function openCounter(page, label = "Persistence Counter") {
+	await page.locator(".widget-picker-trigger").first().click();
+	await page.locator(".widget-picker .widget-picker-item", { hasText: label }).click();
 	const frame = page.frameLocator(".widget-frame");
 	await frame.locator("#counter").waitFor();
 	return frame;
@@ -138,8 +139,9 @@ try {
 	assert.equal(readFileSync(await download.path(), "utf8"), "widget export");
 
 	await frame.locator("#boom").click();
-	await page.locator(".widget-agent-message.error").waitFor();
-	assert.match(await page.locator(".widget-agent-message.error").textContent(), /widget boom/);
+	await page.locator(".widget-runtime-error").waitFor();
+	assert.match(await page.locator(".widget-runtime-error").textContent(), /widget boom/);
+	assert.equal(await page.locator(".widget-agent-panel").count(), 0, "Widget Studio must stay a pure canvas without a duplicate AI sidebar");
 
 	await page.reload();
 	await page.locator(".conn-dot.ok").first().waitFor({ state: "attached" });
@@ -164,11 +166,87 @@ try {
 	await writeVersion(clientId, widgetId, html.replaceAll("Clicked", "Version 2"));
 	for (let i = 0; i < 100 && (await frame.locator("#counter").textContent()) !== "Version 2: 2".replace(":", ""); i++) await page.waitForTimeout(25);
 	assert.equal(await frame.locator("#counter").textContent(), "Version 2 2");
-	await page.locator(".widget-version-select select").selectOption("1");
+	await page.locator(".widget-version-trigger").click();
+	await page.locator('.widget-version-picker [data-version="1"]').click();
 	for (let i = 0; i < 100 && (await frame.locator("#counter").textContent()) !== "Clicked 2"; i++) await page.waitForTimeout(25);
 	assert.equal(await frame.locator("#counter").textContent(), "Clicked 2");
+
+	// Custom Antigravity Widget Picker supports inline rename and inline delete without native browser dialogs.
+	await page.locator(".widget-rename-btn").click();
+	await page.locator(".widget-picker-rename-input").fill("Renamed Counter");
+	await page.locator(".widget-picker-rename-input").press("Enter");
+	await page.locator(".widget-picker-trigger .widget-picker-label", { hasText: "Renamed Counter" }).waitFor();
+	await page.keyboard.press("Escape");
+	await page.locator(".widget-picker").waitFor({ state: "detached" });
+
+	// Terminal agent bridge: a process inside the right-hand PTY terminal can create, open, mutate state, and run code inside the live browser widget.
+	writeFileSync(join(cwd, "term-widget-make.mjs"), `
+import { execFileSync } from "node:child_process";
+const bin = process.env.LITE_IDE_BIN;
+if (!bin || !process.env.LITE_IDE_WIDGET_BRIDGE || !process.env.LITE_IDE_WIDGET_TOKEN) throw new Error("Missing widget bridge env");
+const html = '<!doctype html><div id="term-val">Count 0</div><script>lite.state.watch(s=>{document.querySelector("#term-val").textContent="Count "+(s.count||0);});</script>';
+const made = JSON.parse(execFileSync(process.execPath, [bin, "widget", "make", "--name", "Terminal Board", "--html", html], { encoding: "utf8" }));
+execFileSync(process.execPath, [bin, "widget", "change-state", made.widget.id, "--set", "count=42"], { encoding: "utf8" });
+console.log("TERM_WIDGET_ID:" + made.widget.id);
+`);
+	writeFileSync(join(cwd, "term-widget-run.mjs"), `
+import { execFileSync, spawn } from "node:child_process";
+const bin = process.env.LITE_IDE_BIN;
+const list = JSON.parse(execFileSync(process.execPath, [bin, "widget", "list"], { encoding: "utf8" }));
+const target = list.widgets.find(w => w.name === "Terminal Board");
+if (!target) throw new Error("Terminal Board not found");
+const out = execFileSync(process.execPath, [bin, "widget", "run", target.id, "--code", 'return document.querySelector("#term-val").textContent'], { encoding: "utf8" });
+const mcp = spawn(process.execPath, [bin, "widget-mcp"], { stdio: ["pipe", "pipe", "pipe"] });
+const mcpLines = [];
+let buf = "";
+mcp.stdout.on("data", chunk => {
+	buf += chunk.toString("utf8");
+	let nl;
+	while ((nl = buf.indexOf("\\n")) >= 0) {
+		const line = buf.slice(0, nl).trim();
+		buf = buf.slice(nl + 1);
+		if (line) mcpLines.push(JSON.parse(line));
+	}
+});
+mcp.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05" } }) + "\\n");
+mcp.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "widget_state", arguments: { widgetId: target.id } } }) + "\\n");
+mcp.stdin.end();
+await new Promise(resolve => mcp.once("close", resolve));
+const stateResp = mcpLines.find(m => m.id === 2);
+const state = JSON.parse(stateResp.result.content[0].text);
+console.log("TERM_WIDGET_RUN:" + JSON.parse(out).value + "|MCP_COUNT:" + state.value.count);
+`);
+	await second.page.close();
+	await page.bringToFront();
+	await page.locator(".snowy-terminal-pane .xterm-screen").waitFor();
+	await page.locator(".snowy-terminal-pane .xterm-helper-textarea").focus();
+	await page.keyboard.type("node term-widget-make.mjs");
+	await page.keyboard.press("Enter");
+	await frame.locator("#term-val").filter({ hasText: "Count 42" }).waitFor({ timeout: 15_000 });
+	await page.locator(".snowy-terminal-pane .xterm-helper-textarea").focus();
+	await page.keyboard.type("node term-widget-run.mjs");
+	await page.keyboard.press("Enter");
+	try {
+		await page.waitForFunction(() => {
+			const lines = document.querySelector(".snowy-terminal-pane .term-xterm")?.__xtermLines?.() ?? [];
+			return lines.join("").includes("TERM_WIDGET_RUN:Count 42|MCP_COUNT:42");
+		});
+	} catch (error) {
+		const lines = await page.locator(".snowy-terminal-pane .term-xterm").evaluate(host => host.__xtermLines?.() ?? []);
+		throw new Error(`${error.message}\nTerminal lines:\n${lines.filter(Boolean).join("\n")}`);
+	}
+
+	// Inline delete removes the active widget cleanly via the Antigravity picker confirmation.
+	await page.locator(".widget-delete-btn").click();
+	await page.locator(".widget-picker-delete-confirm").click();
+	await page.locator(".widget-empty").waitFor();
+	await page.locator(".widget-picker-trigger").first().click();
+	assert.equal(await page.locator(".widget-picker .widget-picker-item", { hasText: "Terminal Board" }).count(), 0);
+	assert.equal(await page.locator(".widget-picker .widget-picker-item", { hasText: "Renamed Counter" }).count(), 1);
+	await page.keyboard.press("Escape");
+
 	assert(errors.every(error => error.includes("widget boom")), `Unexpected host page errors: ${errors.join("\n")}`);
-	console.log("PASS widget sandbox, run/image bridge, downloads, errors, Presence, persistence, synchronization and version rollback");
+	console.log("PASS widget sandbox, run/image bridge, downloads, errors, Presence, persistence, synchronization, version rollback and terminal bridge");
 } finally {
 	await browser?.close();
 	await server?.stop();
