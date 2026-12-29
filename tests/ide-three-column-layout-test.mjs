@@ -232,10 +232,10 @@ try {
 	// A full-screen TUI remains intact after raw output exceeds the retained stream window.
 	const fullScreenCommand = `node -e "const w=s=>process.stdout.write(s);w('\\x1b[?1049h\\x1b[H\\x1b[2J/init: generate AGENTS.md');for(let i=0;i<2500;i++)w('\\x1b[10;1H'+'x'.repeat(100));w('\\x1b[20;1HThought for 3s, edited 2 files\\x1b[45;1H> ');process.on('SIGINT',()=>{w('\\x1b[?1049l');process.exit(0)});setTimeout(()=>{},60000)"`;
 	await page.locator(".snowy-terminal-pane .xterm-helper-textarea").focus();
+	await page.keyboard.press("Control+c");
+	await page.waitForTimeout(100);
 	await page.keyboard.type(fullScreenCommand);
 	await page.keyboard.press("Enter");
-	await page.waitForTimeout(1000);
-	console.log("FULLSCREEN_DEBUG", await page.locator(".snowy-terminal-pane .term-xterm").evaluate(host => host.__xtermLines?.() ?? []));
 	await page.waitForFunction(() => {
 		const lines = document.querySelector(".snowy-terminal-pane .term-xterm")?.__xtermLines?.();
 		return lines?.[0]?.includes("/init: generate AGENTS.md") && lines.some(line => line.includes("Thought for 3s, edited 2 files"));
