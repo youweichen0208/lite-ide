@@ -12,9 +12,12 @@
 | **TypeScript LSP 与服务端安全** | `tsgo` 启动、`killPidTree`（17/7）与 `workspacePath`（13/4）跨文件引用、未保存 Overlay 与 `didClose` 还原、外部只读令牌 `(clientId, cwd)` 绑定与敏感路径拒绝 | `npx vitest run tests/unit/language-lsp.test.ts && node tests/language-typescript-test.mjs` |
 | **前端代码导航与 Diff 槽交互** | F12 / ⌘+点击跳转定义、Go to Declaration or Usages、Back/Forward 导航栈、悬停文档、大纲、⌘P 符号搜索、实时未保存 Diff 标记与 `DiffHunkPopover` 回滚 | `npx vitest run tests/unit/code-navigation.test.ts tests/unit/file-diff-markers.test.ts && node tests/code-navigation-browser-test.mjs` |
 | **Python 文件内运行与 Pyright LSP** | 解释器发现优先级、流式 stdout/stderr、Stdin 刷题输入、Traceback 跳转、死循环进程组强杀、512 KiB 截断、Pyright `didOpen` 同步与跨文件 F12/Hover/大纲 | `npx vitest run tests/unit/python-runner.test.ts tests/unit/python-lsp.test.ts && node tests/python-ide-browser-test.mjs` |
+| **AI Widgets / 沙箱 / 共享状态 / Agent 工具** | 不可变版本与原子状态、双客户端同步、Workspace/Token/Origin 隔离、伪造帧与原型污染拒绝、真实 To-Do 和画布运行；真实模型另跑 live 测试 | `npm run test:widget`；真实提供商：`LITE_IDE_WIDGET_LIVE_TEST=1 npm run test:widget:live` |
 | **文件缓存、SCM 与 Workspace 目录** | LRU 缓存淘汰与工作区切换失效、Workspace 持久化与成员隔离、SCM diff 解析 | `npx vitest run tests/unit/file-content-cache.test.ts tests/unit/project-workspaces.test.ts tests/unit/scm-diff.test.ts` |
 | **设计令牌、协议与锁文件** | CSS 颜色/圆角设计令牌（0 errors / 0 warnings）、前后端协议版本 v99 同步、lockfile 完整性、测试隔离审计 | `npm run check:lockfile && npm run check:protocol && npm run check:testenv && npm run check:test-integrity && npm run check:design` |
-| **全量单测、构建与冒烟套件** | Node 测试 + Vitest 全部单测 + Web/Server 生产构建 + 17 项隔离冒烟（含安全头、WS 畸形包、Token 泄漏、Workspace、SCM、TS LSP、IDE 浏览器） | `npm run typecheck && npm test && npm run build && npm run test:ide-browser && npm run test:smoke` |
+| **全量单测、构建与冒烟套件** | Node 测试 + Vitest 全部单测 + Web/Server 生产构建 + 18 项隔离冒烟（含安全头、WS 畸形包、Token 泄漏、Workspace、SCM、TS LSP、Widget 安全、IDE 浏览器） | `npm run typecheck && npm test && npm run build && npm run test:ide-browser && npm run test:smoke` |
+
+真实模型测试支持自定义提供商：将 `PI_CODING_AGENT_DIR` 指向含 Pi `models.json` 的隔离目录，在配置中用 `$ARK_API_KEY` 引用密钥，并设置 `LITE_IDE_WIDGET_MODEL=provider/model`。Live 测试仅显式透传该配置目录、`ARK_API_KEY` 与 `ANTHROPIC_API_KEY`；凭据不写入测试数据目录或截图。
 
 ## 2. 性能与内存回归基线
 
@@ -27,6 +30,7 @@
 ## 3. 人工与视觉验收清单（UI / 桌面 / 终端改动必查）
 
 - **明暗双外观与断点**：实查 `1440px`、`1180px`、`768px` 浅色 + 暗色截图；三栏浮岛间距对称（`8px`），无水平滚动条、无裁切弹窗、无控件基线错位（顶栏按钮统一 `28px`）。
+- Widget 视觉：`npm run build:web && node tests/widget-visual-test.mjs` 实查 1440/1180/768 的明暗截图、零水平溢出、可见画布和 AI 栏抽屉；Electron 桌面渲染同一 `tests/windows-rendering-test.mjs` 还覆盖 Widget 创建、点击和 opaque origin。
 - **Electron macOS 桌面端（`npm run build && npm run dev:electron`）**：
   - 红绿灯与 Workspace 切换器、侧栏折叠按钮完全无碰撞；
   - 触发通知 Toast 时显示在底部浮层，不顶歪顶部栏；

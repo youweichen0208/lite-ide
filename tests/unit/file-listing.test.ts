@@ -8,7 +8,7 @@ import type { ServerMessage } from "../../server/protocol.js";
 test("missing directories return a local error, never stack notices, and recover on refresh", async () => {
 	const cwd = mkdtempSync(join(tmpdir(), "pi-file-listing-"));
 	const messages: ServerMessage[] = [];
-	const service = new FilesService({ getCwd: () => cwd, getActiveCwd: () => cwd, isDisposed: () => false, emit: message => messages.push(message) });
+	const service = new FilesService({ getCwd: () => cwd, getActiveCwd: () => cwd, getWorkspaceRoot: () => null, isDisposed: () => false, emit: message => messages.push(message) });
 	try {
 		for (let i = 0; i < 4; i++) await service.listFiles("removed");
 		expect(messages).toHaveLength(4);

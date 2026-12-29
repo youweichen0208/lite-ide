@@ -75,6 +75,14 @@ test("a manual build cannot update release assets and every platform runs packag
 	}
 });
 
+test("Widget agent runtime is a production dependency covered by packaged smoke", () => {
+	assert.equal(manifest.dependencies["@earendil-works/pi-coding-agent"], "1.12.0");
+	const smoke = read("tests/packaged-server-start-test.mjs");
+	assert(smoke.includes("pi-coding-agent"));
+	assert(smoke.includes("createAgentSession"));
+	assert(smoke.includes("/api/widgets?clientId="));
+});
+
 test("Windows runs the desktop server under a console-capable Electron host", async () => {
 	const { desktopServerExecutable } = await import("../electron/agent-runtime-env.mjs");
 	const exe = join("Lite IDE 测试", "lite-ide.exe");

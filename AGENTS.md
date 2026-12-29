@@ -1,6 +1,6 @@
 # Lite IDE 项目指南
 
-Lite IDE（`@youweichen/lite-ide`）是纯轻量 IDE 工作台（Web + Electron 桌面应用），采用 JetBrains IDEA Islands 三栏浮岛布局：左侧 Workspace 文件树与代码大纲、中间无 Tab 单文档编辑器（CodeMirror 6 + 富文本 Markdown + Python Run Console + Git Review/Blame/History）、右侧雪景极简 PTY 终端。WebSocket 协议锁定 **v99**，LSP 与 Python 运行走独立 HTTP 路由。
+Lite IDE（`@youweichen/lite-ide`）是纯轻量 IDE 工作台（Web + Electron 桌面应用），采用 JetBrains IDEA Islands 三栏浮岛布局：左侧 Workspace 文件树与代码大纲、中间无 Tab 单文档编辑器（CodeMirror 6 + 富文本 Markdown + Python Run Console + Git Review/Blame/History）、右侧雪景极简 PTY 终端，并提供沙箱化 AI 协同 Widgets。WebSocket 协议锁定 **v99**，LSP、Python 运行和 Widgets 分别走独立 HTTP / WebSocket 路由。
 
 ## 上下文指针（按需读取）
 
@@ -28,6 +28,7 @@ Lite IDE（`@youweichen/lite-ide`）是纯轻量 IDE 工作台（Web + Electron 
 | 改动领域 | 先读文件与应保持的行为 |
 | --- | --- |
 | HTTP / WebSocket 协议 | `server/index.ts`、`server/workbench-client.ts`、`server/protocol.ts`、`web/src/types.ts`、`web/src/use-workbench.ts`；改 WS 协议同步更新 `server/protocol-version.ts` 与 `web/src/protocol-version.ts`。 |
+| AI Widgets 与沙箱 | `server/widgets/{store,state,protocol,hub,routes,agent-session,agent-tools,agent-prompt}.ts`、`web/src/widgets/{use-widgets,frame-bridge}.ts`、`web/src/components/{WidgetStudio,WidgetFrame,WidgetAgentPanel,WidgetGallery,WidgetHost}.tsx`；核心 WS 保持 v99，Widget 使用 `/ws/widgets` v1；Agent 仅注册 `widget_*` 工具并禁用内置文件/Bash 工具及外部扩展。 |
 | 多语言 LSP 与导航 | `server/language/manager.ts`、`lsp-connection.ts`、`external-tokens.ts`、`routes.ts`、`engines/{typescript,python}.ts`、`web/src/language-client.ts`、`code-navigation.ts`、`components/{CodeOutline,ReferencesPanel,LspStatusIndicator}.tsx`。 |
 | 编辑器、Diff 槽与文件缓存 | `web/src/components/{CodeFileEditor,FilePreview,CodeWorkspace,RichMarkdownEditor}.tsx`、`web/src/{file-content-cache,file-diff-markers,code-editor-languages,file-document}.ts`、`server/files-service.ts`。 |
 | Python 文件内运行 | `server/python-env.ts`、`server/python-runner.ts`、`web/src/python-runner-client.ts`、`web/src/components/PythonRunPanel.tsx`。 |
@@ -39,6 +40,7 @@ Lite IDE（`@youweichen/lite-ide`）是纯轻量 IDE 工作台（Web + Electron 
 
 - **代码约定**：Node.js ≥22.19.0、ESM、Tab 缩进；安装依赖后必过 `npm run check:lockfile`；跨会话草稿存不入库的 `.scratch/<feature>/`。
 - **高频针对性验收**（依赖 `dist/` 先 `npm run build`，完整矩阵见 [docs/e2e-verification.md](docs/e2e-verification.md)）：
+  - Widget 沙箱 / 共享状态 / Agent 工具：`npm run test:widget`；真实模型按需 `LITE_IDE_WIDGET_LIVE_TEST=1 npm run test:widget:live`
   - 布局 / 浮岛 / Workspace 隔离 / 终端本地文件拖放与 DECRQM：`node tests/ide-three-column-layout-test.mjs`
   - 代码导航 / TS LSP：`node tests/language-typescript-test.mjs && node tests/code-navigation-browser-test.mjs`
   - Python 运行与 Pyright LSP：`npx vitest run tests/unit/python-runner.test.ts tests/unit/python-lsp.test.ts && node tests/python-ide-browser-test.mjs`

@@ -9,13 +9,24 @@ const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 function fixture() {
 	const cwd = mkdtempSync(join(tmpdir(), "file-edit-unit-"));
-	roots.push(cwd);
+	const workspaceRoot = mkdtempSync(join(tmpdir(), "workspace-guide-unit-"));
+	roots.push(cwd, workspaceRoot);
 	const messages: ServerMessage[] = [];
-	const service = new FilesService({ getCwd: () => cwd, getActiveCwd: () => cwd, isDisposed: () => false, emit: (msg) => messages.push(msg) });
+	const service = new FilesService({ getCwd: () => cwd, getActiveCwd: () => cwd, getWorkspaceRoot: () => workspaceRoot, isDisposed: () => false, emit: (msg) => messages.push(msg) });
 	writeFileSync(join(cwd, "a.txt"), "original");
-	return { cwd, service, messages };
+	writeFileSync(join(workspaceRoot, "AGENTS.md"), "# Workspace guide\n");
+	return { cwd, workspaceRoot, service, messages };
 }
 describe("versioned file editing", () => {
+	it("opens and saves the guide rooted at the current Workspace", async () => {
+		const { workspaceRoot, service, messages } = fixture();
+		const path = join(workspaceRoot, "AGENTS.md");
+		await service.readFile(path, { cwd: workspaceRoot, requestId: "read-guide" });
+		expect(messages.at(-1)).toMatchObject({ type: "file_content", cwd: workspaceRoot, path, text: "# Workspace guide\n" });
+		await service.writeFile(path, "updated guide", { cwd: workspaceRoot, requestId: "write-guide", force: true });
+		expect(messages.at(-1)).toMatchObject({ type: "file_result", operation: "write", ok: true, cwd: workspaceRoot, path });
+		expect(readFileSync(path, "utf8")).toBe("updated guide");
+	});
 	it("acknowledges only successful writes and rejects stale versions, with explicit override", async () => {
 		const { cwd, service, messages } = fixture();
 		await service.readFile("a.txt", { cwd, requestId: "read" });

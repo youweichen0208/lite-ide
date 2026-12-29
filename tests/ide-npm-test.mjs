@@ -52,7 +52,7 @@ try {
 	const bundle = body.match(/src="([^"]+\.js)"/)?.[1];
 	assert(bundle && (await fetch(new URL(bundle, url))).ok);
 
-	// Verify WS v98 handshake and workspace file reading
+	// Verify WS v99 handshake and workspace file reading
 	ws = new WebSocket(`ws://127.0.0.1:${server.port}/ws`, { origin: url });
 	await new Promise((res, rej) => { ws.once("open", res); ws.once("error", rej); });
 	const waitFor = (pred) => new Promise((res, rej) => {
@@ -73,7 +73,7 @@ try {
 	const fileMsg = await readP;
 	assert.match(fileMsg.text ?? fileMsg.content ?? "", /answer = 42/);
 
-	console.log("PASS", container ? "container" : "npm CLI", pkg.version, process.version, "bundled Web + WS v98 file read");
+	console.log("PASS", container ? "container" : "npm CLI", pkg.version, process.version, "bundled Web + WS v99 file read");
 } finally {
 	ws?.close();
 	try { await server?.stop(); }

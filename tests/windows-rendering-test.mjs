@@ -152,6 +152,23 @@ try {
 			await page.screenshot({ path: join(output, `${process.platform}-scale${scale}-${theme}.png`) });
 		}
 
+		await page.locator(".footer-widgets-btn").click();
+		await page.locator(".widget-new-html summary").click();
+		await page.locator(".widget-new-html input").fill("Electron Widget");
+		await page.locator(".widget-new-html textarea").fill(`<button id="counter" style="margin:24px;padding:12px">Clicked 0</button><script>const button=document.querySelector('#counter');lite.state.watch(state=>button.textContent='Clicked '+(state.clicks||0));button.onclick=()=>lite.state.change(draft=>draft.clicks=(draft.clicks||0)+1);</script>`);
+		await page.locator(".widget-new-html button[type=submit]").click();
+		const widgetButton = page.frameLocator(".widget-frame").locator("#counter");
+		await widgetButton.waitFor();
+		await widgetButton.click();
+		await widgetButton.filter({ hasText: "Clicked 1" }).waitFor();
+		assert.equal(await widgetButton.textContent(), "Clicked 1");
+		const electronWidgetFrame = page.frames().find(frame => frame !== page.mainFrame());
+		assert(electronWidgetFrame, "Electron widget frame exists");
+		assert.equal(await electronWidgetFrame.evaluate(() => location.origin), "null");
+		await page.screenshot({ path: join(output, `${process.platform}-scale${scale}-widget.png`) });
+		await page.locator(".winc-tab.is-widget .winc-tab-close").click();
+		await page.locator(".cm-editor").waitFor();
+
 		assert.deepEqual(pageErrors, [], `Unexpected desktop page errors: ${pageErrors.join("; ")}`);
 		await app.close();
 		app = null;

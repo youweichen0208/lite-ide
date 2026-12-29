@@ -32,8 +32,9 @@ export interface FilesPanelProps {
 	changed: ScmFileEntry[];
 	notRepo: boolean;
 	cwd: string;
+	workspaceRoot?: string | null;
 	send: (msg: ClientMessage) => boolean;
-	onPreview: (path: string, name: string) => void;
+	onPreview: (path: string, name: string, cwd?: string) => void;
 	workspaceProjects?: WorkspaceTreeProject[];
 	toolbarHost?: HTMLDivElement | null;
 }
@@ -49,6 +50,7 @@ export const FilesPanel = memo(function FilesPanel({
 	changed,
 	notRepo,
 	cwd,
+	workspaceRoot,
 	send,
 	onPreview,
 	workspaceProjects,
@@ -58,6 +60,7 @@ export const FilesPanel = memo(function FilesPanel({
 	const [selection, setSelection] = useState<{ cwd: string; path: string }>();
 	const location = selectedPath ? workspaceFilePath(cwd, selectedPath) : null;
 	const currentPath = location?.outside ? undefined : location?.relativePath ?? (selection?.cwd === cwd ? selection.path : undefined);
+	const workspaceGuidePath = workspaceRoot ? workspaceFilePath(workspaceRoot, "AGENTS.md").fullPath : null;
 	const [rootOpen, setRootOpen] = useState(true);
 	useEffect(() => setRootOpen(true), [cwd]);
 	const [creating, setCreating] = useState(false);
@@ -192,13 +195,15 @@ export const FilesPanel = memo(function FilesPanel({
 	};
 
 	const directoryEntries = (path: string) => directories[path]?.entries ?? [];
-	const renderEntry = (entry: FileEntry, depth: number) => {
+	const renderEntry = (entry: FileEntry, depth: number, entryCwd = cwd) => {
 		const dir = entry.type === "dir";
 		const open = expanded.has(entry.path);
 		const changeKind = dir ? undefined : fileBadges.get(entry.path);
 		const folderChangeKind = dir ? folderBadges.get(entry.path) : undefined;
 		if (!showHidden && entry.name.startsWith(".")) return null;
-		const isCurrent = entry.path === currentPath;
+		const isCurrent = entryCwd === cwd
+			? entry.path === currentPath
+			: entry.path === selectedPath || (selection?.cwd === entryCwd && selection.path === entry.path);
 		const excluded = dir && isExcludedFolderName(entry.name);
 		return <div key={entry.path} role="treeitem" aria-selected={isCurrent} aria-expanded={dir ? open : undefined}>
 			<div className={`file-item ${dir ? "dir" : "file"}${isCurrent ? " selected" : ""}${excluded ? " is-excluded" : ""}`} style={{ paddingLeft: 4 + depth * 16 }}>
@@ -210,9 +215,9 @@ export const FilesPanel = memo(function FilesPanel({
 					className={dir ? "file-dir-main" : "file-name"}
 					title={entry.path}
 					onClick={() => {
-						setSelection({ cwd, path: entry.path });
+						setSelection({ cwd: entryCwd, path: entry.path });
 						if (dir) toggle(entry.path);
-						else onPreview(entry.path, entry.name);
+						else onPreview(entry.path, entry.name, entryCwd);
 					}}
 				>
 					<span className={`tree-caret ${open ? "open" : ""}`}>{dir && <FiChevronRight />}</span>
@@ -348,6 +353,7 @@ export const FilesPanel = memo(function FilesPanel({
 							</div>
 						);
 					})}
+					{workspaceRoot && workspaceGuidePath && renderEntry({ name: "AGENTS.md", path: workspaceGuidePath, type: "file", kind: "text" }, 0, workspaceRoot)}
 				</div>
 			</div>
 		</aside>

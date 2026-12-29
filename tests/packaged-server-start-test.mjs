@@ -28,6 +28,12 @@ for (const name of ["express", "ws", "unified", "remark-parse", "@vscode/ripgrep
 	assert(!isAbsolute(inside) && inside !== ".." && !inside.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`), `${name} must resolve inside the packaged app: ${resolved}`);
 }
 
+const piAgentEntry = join(appRoot, "node_modules", "@earendil-works", "pi-coding-agent", "dist", "index.js");
+assert(existsSync(piAgentEntry), "Pi agent ESM entry must be shipped inside the app");
+const piAgent = await import(pathToFileURL(piAgentEntry).href);
+assert.equal(typeof piAgent.createAgentSession, "function");
+console.log("PASS packaged Pi agent ESM runtime and transitive dependencies load");
+
 const ptyFiles = ["windowsConoutConnection.js", "windowsPtyAgent.js", "conpty_console_list_agent.js"];
 if (process.platform === "win32") {
 	for (const name of ptyFiles) {
@@ -88,7 +94,7 @@ try {
 	const html = await (await fetch(base)).text();
 	assert.match(html, /<title>Lite IDE<\/title>/);
 
-	// Verify WS v98 handshake + PTY terminal creation
+	// Verify the current core WS handshake + PTY terminal creation
 	ws = new WebSocket(`ws://127.0.0.1:${server.port}/ws`, { origin: base });
 	await new Promise((res, rej) => { ws.once("open", res); ws.once("error", rej); });
 	const waitFor = (pred, timeout = 15000) => new Promise((res, rej) => {
@@ -103,6 +109,12 @@ try {
 	ws.send(JSON.stringify({ type: "hello", protocolVersion: PROTOCOL_VERSION }));
 	const ready = await readyP;
 	assert.equal(ready.protocolVersion, PROTOCOL_VERSION);
+
+	const widgetResponse = await fetch(`${base}/api/widgets?clientId=${encodeURIComponent(ready.clientId)}`, { headers: { Origin: base } });
+	const widgetData = await widgetResponse.json();
+	assert.equal(widgetResponse.status, 200);
+	assert.deepEqual(widgetData.widgets, []);
+	console.log("PASS packaged Widget service and Pi agent runtime load");
 
 	const termId = "term-pkg";
 	const wsKey = projectRootKey(cwd);

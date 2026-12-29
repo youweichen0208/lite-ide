@@ -4,8 +4,9 @@
  * Serves:
  * - Static frontend (`web/dist`) in production (Vite serves `:5173` in dev)
  * - WebSocket `/ws` for workspace files, Git review, search, and PTY terminals
+ * - WebSocket `/ws/widgets` v1 for sandboxed HTML widgets, shared state and AI collaboration
  * - HTTP `/api/language/*` for LSP code intelligence
- * - HTTP `/api/file`, `/api/sqlite`, `/api/markdown-image`, `/api/scm-operation`, `/api/scm-review`, `/api/health`
+ * - HTTP `/api/file`, `/api/sqlite`, `/api/markdown-image`, `/api/scm-operation`, `/api/scm-review`, `/api/widgets/*`, `/api/health`
  */
 import { existsSync, mkdirSync } from "node:fs";
 import { stat } from "node:fs/promises";
@@ -43,6 +44,10 @@ import { installLanguageRoutes } from "./language/routes.js";
 import { installPythonRoutes, PythonRunManager } from "./python-runner.js";
 import { TerminalRegistry } from "./terminal-registry.js";
 import { WorkbenchClient, type SendFn } from "./workbench-client.js";
+import { WidgetHub } from "./widgets/hub.js";
+import { WidgetStore } from "./widgets/store.js";
+import { handleWidgetSocket, installWidgetRoutes } from "./widgets/routes.js";
+import { WidgetAgentManager } from "./widgets/agent-session.js";
 import type { ClientMessage, ServerMessage } from "./protocol.js";
 
 const PORT = Number(process.env.PORT ?? 8787);
@@ -172,6 +177,8 @@ const languageMgr = new LanguageManager({
 	},
 });
 const pythonRunner = new PythonRunManager();
+const widgetHub = new WidgetHub(new WidgetStore(DATA_DIR));
+const widgetAgent = new WidgetAgentManager(widgetHub);
 
 onWorkspaceFileSaved((cwd, absPath) => {
 	languageMgr.notifyFilesChanged(cwd, [absPath]);
@@ -234,6 +241,14 @@ installPythonRoutes(app, {
 	onInterpreterSelected: (cwd, pythonPath) => {
 		languageMgr.setPythonInterpreter(cwd, pythonPath);
 	},
+});
+
+installWidgetRoutes(app, {
+	hub: widgetHub,
+	originAllowed,
+	getClient: (clientId) => workspaceClient(clientId),
+	isQuiesced: () => quiesced,
+	getAgent: () => widgetAgent,
 });
 
 app.get("/api/sqlite", async (req, res) => {
@@ -430,10 +445,14 @@ const wss = new WebSocketServer({
 	noServer: true,
 	maxPayload: 16 * 1024 * 1024,
 });
+const widgetWss = new WebSocketServer({
+	noServer: true,
+	maxPayload: 4 * 1024 * 1024,
+});
 
 httpServer.on("upgrade", (req, socket, head) => {
 	const url = new URL(req.url ?? "/", "http://localhost");
-	if (url.pathname !== "/ws") {
+	if (url.pathname !== "/ws" && url.pathname !== "/ws/widgets") {
 		socket.destroy();
 		return;
 	}
@@ -447,12 +466,16 @@ httpServer.on("upgrade", (req, socket, head) => {
 		socket.destroy();
 		return;
 	}
+	if (url.pathname === "/ws/widgets") {
+		widgetWss.handleUpgrade(req, socket, head, (ws) => widgetWss.emit("connection", ws, req));
+		return;
+	}
 	wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
 });
 
 const heartbeatTimer = setInterval(() => {
 	const frame = JSON.stringify({ type: "heartbeat" });
-	for (const ws of wss.clients) {
+	for (const ws of [...wss.clients, ...widgetWss.clients]) {
 		if (ws.readyState === WebSocket.OPEN) {
 			ws.ping();
 			ws.send(frame);
@@ -613,6 +636,14 @@ httpServer.listen(PORT, HOST, () => {
 
 const stopControl = startControlServer({ service, dataDir: DATA_DIR, port: PORT });
 
+widgetWss.on("connection", (ws) => handleWidgetSocket(ws, {
+	hub: widgetHub,
+	originAllowed,
+	getClient: (clientId) => workspaceClient(clientId),
+	isQuiesced: () => quiesced,
+	getAgent: () => widgetAgent,
+}));
+
 async function shutdown(): Promise<void> {
 	if (shuttingDown) return;
 	shuttingDown = true;
@@ -622,10 +653,13 @@ async function shutdown(): Promise<void> {
 	stopControl();
 	unwatchWorkspaces();
 	pythonRunner.dispose();
+	await widgetAgent.dispose();
+	widgetHub.dispose();
 	terminalRegistry.closeAll();
 	await languageMgr.dispose();
 	for (const client of clientsById.values()) client.close();
 	clientsById.clear();
+	widgetWss.close();
 	wss.close();
 	httpServer.close();
 	process.exit(0);

@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { FiGitBranch, FiSettings, FiTerminal } from "react-icons/fi";
+import { FiGitBranch, FiGrid, FiSettings, FiTerminal } from "react-icons/fi";
 import type { WorkbenchState } from "../use-workbench";
 import type { ClientMessage } from "../types";
 import { useT } from "../i18n";
@@ -14,6 +14,8 @@ interface FooterBarProps {
 	onToggleReview: () => void;
 	terminalOpen: boolean;
 	onToggleTerminal: () => void;
+	widgetsOpen: boolean;
+	onToggleWidgets: () => void;
 	onOpenSettings: () => void;
 	send: (msg: Extract<ClientMessage, { type: "path_complete" | "set_cwd" | "git_branch" }>) => boolean;
 }
@@ -28,6 +30,8 @@ export function FooterBar({
 	onToggleReview,
 	terminalOpen,
 	onToggleTerminal,
+	widgetsOpen,
+	onToggleWidgets,
 	onOpenSettings,
 	send,
 }: FooterBarProps) {
@@ -79,6 +83,16 @@ export function FooterBar({
 				<FiGitBranch aria-hidden="true" />
 				<span>{branchLabel}</span>
 				{changedCount > 0 && <span className="status-git-count">{changedCount}</span>}
+			</button>
+			<button
+				type="button"
+				className={`status-icon-btn footer-widgets-btn${widgetsOpen ? " active" : ""}`}
+				aria-pressed={widgetsOpen}
+				aria-label={t("widgets")}
+				title={t("widgets")}
+				onClick={onToggleWidgets}
+			>
+				<FiGrid aria-hidden="true" />
 			</button>
 			<button
 				type="button"

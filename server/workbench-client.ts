@@ -67,6 +67,7 @@ export class WorkbenchClient {
 			isDisposed: () => this.disposed,
 			getCwd: () => this.cwd,
 			getActiveCwd: () => this.cwd,
+			getWorkspaceRoot: () => this.workspaceRoot,
 		});
 		this.codeSearch = new CodeSearch((msg) => this.broadcast(msg));
 	}

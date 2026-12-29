@@ -193,6 +193,8 @@ export interface FilesHost {
 	getCwd: () => string;
 	/** SCM 查询的工作区。 */
 	getActiveCwd: () => string;
+	/** 当前项目组共享根；仅它和活动项目 cwd 可用于文件读写。 */
+	getWorkspaceRoot: () => string | null;
 }
 
 export type FileReadOptions = Omit<Extract<ClientMessage, { type: "read_file" }>, "type" | "path">;
@@ -215,6 +217,12 @@ export class FilesService {
 	private gitDirtyTimer: ReturnType<typeof setTimeout> | null = null;
 
 	constructor(private readonly host: FilesHost) {}
+
+	private requestedCwd(requested?: string): string {
+		const cwd = this.host.getCwd();
+		if (requested === undefined || requested === cwd || requested === this.host.getWorkspaceRoot()) return requested ?? cwd;
+		throw new Error("工作区已改变");
+	}
 
 	private listingRequests = new Map<string, Promise<void>>();
 	async listFiles(relPath?: string): Promise<void> {
@@ -662,9 +670,9 @@ export class FilesService {
 
 	/** Read a workspace file for the preview panel (size-capped, binary-safe). */
 	async readFile(relPath: string, options: FileReadOptions = {}): Promise<void> {
-		const cwd = this.host.getCwd();
+		let cwd = this.host.getCwd();
 		try {
-			if (options.cwd !== undefined && options.cwd !== cwd) throw new Error("工作区已改变");
+			cwd = this.requestedCwd(options.cwd);
 			const fs = await import("node:fs/promises");
 			const root = cwd;
 			const wp = workspacePath(resolve(root), relPath);
@@ -673,6 +681,7 @@ export class FilesService {
 			}
 			const { abs, rel } = wp;
 			if (!isRealPathInWorkspace(root, abs)) throw new Error("路径超出工作区");
+			const responsePath = isAbsolute(relPath) ? relPath : rel;
 			const stat = await fs.stat(abs);
 			if (!stat.isFile()) {
 				throw new Error("不是文件");
@@ -686,7 +695,7 @@ export class FilesService {
 					type: "file_content",
 					requestId: options.requestId,
 					cwd,
-					path: rel,
+					path: responsePath,
 					name,
 					text: "",
 					truncated: false,
@@ -707,13 +716,13 @@ export class FilesService {
 				const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
 				const data = buf.subarray(0, bytesRead);
 				if (data.subarray(0, 16).toString("utf8") === "SQLite format 3\0") {
-					this.host.emit({ type: "file_content", requestId: options.requestId, cwd, path: rel, name, text: "", truncated: false, binary: true, kind: "sqlite", lines: 0, size: stat.size });
+					this.host.emit({ type: "file_content", requestId: options.requestId, cwd, path: responsePath, name, text: "", truncated: false, binary: true, kind: "sqlite", lines: 0, size: stat.size });
 				} else if (looksLikeText(data)) {
 					this.host.emit({
 						type: "file_content",
 						requestId: options.requestId,
 						cwd,
-						path: rel,
+						path: responsePath,
 						name,
 						text: decodeText(data),
 						version: this.cachedSha256(abs, stat.mtimeMs, stat.size, data),
@@ -728,7 +737,7 @@ export class FilesService {
 						type: "file_content",
 						requestId: options.requestId,
 						cwd,
-						path: rel,
+						path: responsePath,
 						name,
 						text: hexDump(data),
 						truncated: bytesRead < stat.size,
@@ -748,10 +757,10 @@ export class FilesService {
 
 	/** Save text from the file preview panel within the active workspace. */
 	async writeFile(relPath: string, text: string, options: { requestId?: string; cwd?: string; expectedVersion?: string; force?: boolean } = {}): Promise<void> {
-		const cwd = this.host.getCwd();
-		const result = { type: "file_result" as const, operation: "write" as const, requestId: options.requestId, cwd, path: relPath };
+		let cwd = this.host.getCwd();
+		const result = { type: "file_result" as const, operation: "write" as const, requestId: options.requestId, cwd: options.cwd ?? cwd, path: relPath };
 		try {
-			if (options.cwd !== undefined && options.cwd !== cwd) throw new Error("工作区已改变");
+			cwd = this.requestedCwd(options.cwd);
 			const wp = workspacePath(resolve(cwd), relPath);
 			if (!wp || !isRealPathInWorkspace(cwd, wp.abs)) throw new Error("路径超出工作区");
 			if (Buffer.byteLength(text, "utf8") > 2 * 1024 * 1024) throw new Error("文件内容过大（上限 2MB）");

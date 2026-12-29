@@ -65,7 +65,9 @@
     "build:electron:linux": "electron-builder build --linux",
     "publish:electron": "electron-builder build --publish always",
     "check:design": "node scripts/check-design-tokens.mjs",
-    "test:ide-browser": "node tests/ide-three-column-layout-test.mjs && node tests/code-navigation-browser-test.mjs"
+    "test:ide-browser": "node tests/ide-three-column-layout-test.mjs && node tests/code-navigation-browser-test.mjs && node tests/widget-browser-test.mjs",
+    "test:widget": "npm run build && vitest run tests/unit/widget-state.test.ts tests/unit/widget-protocol.test.ts tests/unit/widget-store.test.ts tests/unit/widget-hub.test.ts tests/unit/widget-agent-tools.test.ts tests/unit/widget-agent-session.test.ts && node tests/widget-security-test.mjs && node tests/widget-browser-test.mjs",
+    "test:widget:live": "node tests/widget-ai-live-test.mjs"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",
@@ -82,6 +84,7 @@
     "@codemirror/search": "^6.7.2",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.43.15",
+    "@earendil-works/pi-coding-agent": "1.12.0",
     "@lezer/highlight": "^1.2.5",
     "@lezer/python": "1.1.19",
     "@vscode/ripgrep": "1.18.0",

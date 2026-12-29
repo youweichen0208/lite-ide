@@ -30,6 +30,7 @@ const ALL = [
 	"recursive-watch-test",
 	"scm-features-test",
 	"language-typescript-test",
+	"widget-security-test",
 	"ide-three-column-layout-test",
 	"code-navigation-browser-test",
 ];

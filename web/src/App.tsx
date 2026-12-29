@@ -23,6 +23,7 @@ const SettingsModal = lazy(() => import("./components/SettingsModal").then((m) =
 const CodeSearchModal = lazy(() => import("./components/CodeSearchModal").then((m) => ({ default: m.CodeSearchModal })));
 const ReferencesPanel = lazy(() => import("./components/ReferencesPanel").then((m) => ({ default: m.ReferencesPanel })));
 const PythonRunPanel = lazy(() => import("./components/PythonRunPanel").then((m) => ({ default: m.PythonRunPanel })));
+const WidgetStudio = lazy(() => import("./components/WidgetStudio").then((m) => ({ default: m.WidgetStudio })));
 
 const LEFT_COLLAPSED_KEY = "pi-left-collapsed";
 const TERMINAL_OPEN_KEY = "pi-right-terminal-open";
@@ -114,6 +115,8 @@ function WorkbenchInner({ workbench, send, dismissNotice, pushNotice, terminal, 
 	const [searchOpen, setSearchOpen] = useState(false);
 	const [sideSearchOpen, setSideSearchOpen] = useState(false);
 	const [settingsOpen, setSettingsOpen] = useState(false);
+	const [widgetsOpen, setWidgetsOpen] = useState(false);
+	const [widgetsLoaded, setWidgetsLoaded] = useState(false);
 
 	const [recentFiles, setRecentFiles] = useState<{ path: string; name: string }[]>([]);
 	const [openTabs, setOpenTabs] = useState<PreviewFile[]>([]);
@@ -151,6 +154,8 @@ function WorkbenchInner({ workbench, send, dismissNotice, pushNotice, terminal, 
 		setReferencesState(null);
 		setPythonRunRequest(null);
 		setSideSearchOpen(false);
+		setWidgetsOpen(false);
+		setWidgetsLoaded(false);
 		setNavState(EMPTY_NAV_HISTORY);
 	}, [cwd]);
 
@@ -180,8 +185,15 @@ function WorkbenchInner({ workbench, send, dismissNotice, pushNotice, terminal, 
 
 	const toggleReview = useCallback(() => {
 		if (!changes) return;
+		setWidgetsOpen(false);
 		changes.set({ open: !changes.open, scope: changes.scope === "turn" ? "work" : changes.scope });
 	}, [changes]);
+
+	const toggleWidgets = useCallback(() => {
+		if (!widgetsOpen) closeReview();
+		setWidgetsLoaded(true);
+		setWidgetsOpen(!widgetsOpen);
+	}, [widgetsOpen, closeReview]);
 
 	const workspaceScm = useWorkspaceScm(cwd, workbench.ready, workbench.scmDirty, workbench.scmData, send);
 
@@ -191,33 +203,35 @@ function WorkbenchInner({ workbench, send, dismissNotice, pushNotice, terminal, 
 	}, []);
 
 	const rememberRecent = useCallback((file: PreviewFile) => {
-		if (file.external || file.evidence) return;
+		if (file.external || file.evidence || file.cwd !== cwd) return;
 		setRecentFiles((prev) => [
 			{ path: file.path, name: file.name },
 			...prev.filter((item) => item.path !== file.path),
 		].slice(0, 12));
-	}, []);
+	}, [cwd]);
 
 	const activateFileTab = useCallback((file: PreviewFile) => {
 		const key = editorTabKey(file);
 		setOpenTabs((prev) => (prev.some((item) => editorTabKey(item) === key) ? prev : [...prev, file]));
 		setActiveTabKey(key);
 		setActiveTabDirty(false);
+		setWidgetsOpen(false);
 		closeReview();
 	}, [closeReview]);
 
-	const openPreview = useCallback((path: string, name: string, line?: number, col?: number) => {
-		if (!cwd) return;
-		const nextFile: PreviewFile = { cwd, path, name };
+	const openPreview = useCallback((path: string, name: string, line?: number, col?: number, fileCwd?: string) => {
+		const targetCwd = fileCwd ?? cwd;
+		if (!targetCwd) return;
+		const nextFile: PreviewFile = { cwd: targetCwd, path, name };
 		const nextKey = editorTabKey(nextFile);
 		const doOpen = () => {
 			if (!activeTab || editorTabKey(activeTab) !== nextKey) {
 				const originTarget: CodeNavTarget | null = activeTab
 					? (activeTab.external
-						? { kind: "external", cwd, token: activeTab.external.token, displayPath: activeTab.external.displayPath, name: activeTab.name, line: 1, col: 1 }
-						: { kind: "workspace", cwd, path: activeTab.path, name: activeTab.name, line: 1, col: 1 })
+						? { kind: "external", cwd: activeTab.cwd, token: activeTab.external.token, displayPath: activeTab.external.displayPath, name: activeTab.name, line: 1, col: 1 }
+						: { kind: "workspace", cwd: activeTab.cwd, path: activeTab.path, name: activeTab.name, line: 1, col: 1 })
 					: null;
-				const destTarget: CodeNavTarget = { kind: "workspace", cwd, path, name, line: line ?? 1, col: col ?? 1 };
+				const destTarget: CodeNavTarget = { kind: "workspace", cwd: targetCwd, path, name, line: line ?? 1, col: col ?? 1 };
 				setNavState((prev) => pushNavigation(prev, originTarget, destTarget));
 			}
 			rememberRecent(nextFile);
@@ -234,8 +248,8 @@ function WorkbenchInner({ workbench, send, dismissNotice, pushNotice, terminal, 
 		if (!cwd) return;
 		const originTarget: CodeNavTarget | null = activeTab && origin
 			? (activeTab.external
-				? { kind: "external", cwd, token: activeTab.external.token, displayPath: activeTab.external.displayPath, name: activeTab.name, line: origin.line, col: origin.col }
-				: { kind: "workspace", cwd, path: activeTab.path, name: activeTab.name, line: origin.line, col: origin.col })
+				? { kind: "external", cwd: activeTab.cwd, token: activeTab.external.token, displayPath: activeTab.external.displayPath, name: activeTab.name, line: origin.line, col: origin.col }
+				: { kind: "workspace", cwd: activeTab.cwd, path: activeTab.path, name: activeTab.name, line: origin.line, col: origin.col })
 			: null;
 		const destTarget: CodeNavTarget = location.kind === "external"
 			? { kind: "external", cwd, token: location.token, displayPath: location.displayPath, name: location.displayPath.split("/").at(-1) || location.displayPath, line: location.line, col: location.col }
@@ -260,8 +274,8 @@ function WorkbenchInner({ workbench, send, dismissNotice, pushNotice, terminal, 
 		if (!target || !cwd) return;
 		setNavState(next);
 		const nextFile: PreviewFile = target.kind === "external"
-			? { cwd, path: target.displayPath, name: target.name, external: { token: target.token, displayPath: target.displayPath } }
-			: { cwd, path: target.path, name: target.name };
+			? { cwd: target.cwd, path: target.displayPath, name: target.name, external: { token: target.token, displayPath: target.displayPath } }
+			: { cwd: target.cwd, path: target.path, name: target.name };
 		const nextKey = editorTabKey(nextFile);
 		const doOpen = () => {
 			rememberRecent(nextFile);
@@ -278,11 +292,11 @@ function WorkbenchInner({ workbench, send, dismissNotice, pushNotice, terminal, 
 		const doSelect = () => {
 			if (activeTab && editorTabKey(activeTab) !== key) {
 				const originTarget: CodeNavTarget = activeTab.external
-					? { kind: "external", cwd, token: activeTab.external.token, displayPath: activeTab.external.displayPath, name: activeTab.name, line: 1, col: 1 }
-					: { kind: "workspace", cwd, path: activeTab.path, name: activeTab.name, line: 1, col: 1 };
+					? { kind: "external", cwd: activeTab.cwd, token: activeTab.external.token, displayPath: activeTab.external.displayPath, name: activeTab.name, line: 1, col: 1 }
+					: { kind: "workspace", cwd: activeTab.cwd, path: activeTab.path, name: activeTab.name, line: 1, col: 1 };
 				const destTarget: CodeNavTarget = tab.external
-					? { kind: "external", cwd, token: tab.external.token, displayPath: tab.external.displayPath, name: tab.name, line: 1, col: 1 }
-					: { kind: "workspace", cwd, path: tab.path, name: tab.name, line: 1, col: 1 };
+					? { kind: "external", cwd: tab.cwd, token: tab.external.token, displayPath: tab.external.displayPath, name: tab.name, line: 1, col: 1 }
+					: { kind: "workspace", cwd: tab.cwd, path: tab.path, name: tab.name, line: 1, col: 1 };
 				setNavState((prev) => pushNavigation(prev, originTarget, destTarget));
 			}
 			rememberRecent(tab);
@@ -439,7 +453,7 @@ function WorkbenchInner({ workbench, send, dismissNotice, pushNotice, terminal, 
 	};
 
 	const leftOverlay = vw < 1180;
-	const singlePane = vw < 960;
+	const singlePane = vw < 960 || (widgetsOpen && vw <= 1180);
 	const hasWorkspaceProjects = !!workbench.projectWorkspaces?.workspaces.some((w) => w.paths.length > 0);
 	const rawProjectName = cwd.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) || cwd;
 	const projectName = hasWorkspaceProjects && rawProjectName && rawProjectName !== "/" ? rawProjectName : "Lite IDE";
@@ -549,9 +563,10 @@ function WorkbenchInner({ workbench, send, dismissNotice, pushNotice, terminal, 
 									fileChanged={workbench.fileChanged}
 									fileResult={workbench.fileResult}
 									cwd={cwd}
-									onPreview={(path, name) => {
+									workspaceRoot={workbench.state?.workspaceRoot ?? null}
+									onPreview={(path, name, fileCwd) => {
 										if (leftOverlay) setMobileDrawerOpen(false);
-										openPreview(path, name);
+										openPreview(path, name, undefined, undefined, fileCwd);
 									}}
 								/>
 							</div>
@@ -582,9 +597,12 @@ function WorkbenchInner({ workbench, send, dismissNotice, pushNotice, terminal, 
 									onNavForward={() => navigateHistory("forward")}
 									reviewOpen={reviewOpen}
 									onCloseReview={closeReview}
+									widgetsOpen={widgetsOpen}
+									onCloseWidgets={() => setWidgetsOpen(false)}
 								/>
 
 								<div className="winc-editor-body">
+									<div className="workbench-document-slot" hidden={widgetsOpen}>
 									{reviewOpen ? (
 										<Suspense fallback={<div className="fp-empty">{t("loading")}</div>}>
 											<ReviewGate
@@ -639,6 +657,12 @@ function WorkbenchInner({ workbench, send, dismissNotice, pushNotice, terminal, 
 											)}
 										</CodeWorkspace>
 									)}
+									</div>
+									{widgetsLoaded && <div className="workbench-document-slot widget-studio-slot" hidden={!widgetsOpen}>
+										<Suspense fallback={<div className="fp-empty">{t("loading")}</div>}>
+											<WidgetStudio scopeKey={workbench.state?.workspaceRoot ?? cwd} active={widgetsOpen} onClose={() => setWidgetsOpen(false)} />
+										</Suspense>
+									</div>}
 								</div>
 							</div>
 
@@ -721,6 +745,8 @@ function WorkbenchInner({ workbench, send, dismissNotice, pushNotice, terminal, 
 				onToggleReview={toggleReview}
 				terminalOpen={terminalOpen}
 				onToggleTerminal={toggleTerminal}
+				widgetsOpen={widgetsOpen}
+				onToggleWidgets={toggleWidgets}
 				onOpenSettings={() => setSettingsOpen(true)}
 				send={send}
 			/>

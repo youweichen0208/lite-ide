@@ -11,6 +11,7 @@
   - **Python**：内置 `pyright` LSP 与项目解释器自动发现（`.venv` > `VIRTUAL_ENV`/`CONDA_PREFIX` > `uv` > `$PATH`）。
 - **Python 文件内运行控制台**：顶栏 / 行号槽 `▶` / `⌃R` 一键运行当前脚本，NDJSON 流式输出、Stdin 复用与实时 `input()`、可点击 Traceback 跳行、进程组强杀。
 - **右栏（雪景极简 PTY 终端）**：基于 `@xterm/xterm` 6 + `node-pty` 的高性能工作区终端，完整支持 DECRQM 现代 TUI。
+- **AI 协同 Widgets**：用提示词生成 To-Do、白板和轻量画布工具；独立沙箱、不可变版本、跨客户端共享 JSON 状态与 Presence，AI 可读取/修改状态并在指定画布帧中运行代码。
 
 ---
 
@@ -38,6 +39,34 @@ npm start
 
 ---
 
+## AI 协同 Widgets
+
+首次使用 AI 生成前，先用 Pi 配置模型提供商或订阅：
+
+```sh
+pi auth login <provider>
+```
+
+在底栏点击 **Widgets**，输入示例提示词即可开始，例如：
+
+- `创建一个待办清单，支持添加、勾选和删除任务`
+- `创建一个多色白板，支持画笔、清空和导出 PNG`
+
+生成后可继续要求 AI 添加/勾选任务、修复界面错误，或读取并操作白板。Widget 以单一 HTML 文档保存，支持版本回滚；沙箱不能读取宿主 DOM、Token、Cookie 或存储，导出文件需要用户确认。每个 Widget 的 HTML 版本、共享状态和 AI 会话均按 Workspace 隔离并存入 `LITE_IDE_DATA_DIR/widgets/`。
+
+也可在 **粘贴 HTML 新建** 中直接运行自有 Widget。浏览器 SDK 提供 `lite.state`、`lite.presence`、`lite.send` 和 `lite.download`；Agent 仅获得 Widget 工具，不自动获得 Bash 或项目文件写入权限。
+
+专项验证：
+
+```sh
+npm run test:widget
+LITE_IDE_WIDGET_LIVE_TEST=1 npm run test:widget:live
+```
+
+第二条命令使用真实模型和 Pi 凭据，不进入离线 CI。可用 `LITE_IDE_WIDGET_MODEL=provider/model` 为 Lite IDE 单独指定模型（选项来自 `pi --list-models`），例如 `anthropic/claude-haiku-4-5`。
+
+---
+
 ## 环境变量与数据目录
 
 | 变量 / 路径 | 说明 |
@@ -49,6 +78,7 @@ npm start
 | `LITE_IDE_ALLOW_HOSTS` / `LITE_IDE_ALLOW_ORIGINS` | 反向代理或自定义域名访问时的白名单 |
 | `LITE_IDE_TOKEN` | 可选访问口令（公网或局域网暴露前务必设置） |
 | `LITE_IDE_PRESERVE_PATH=1` | 保留启动时的 `PATH`，跳过平台附加目录探测 |
+| `LITE_IDE_WIDGET_MODEL` | 可选 Widget 专用模型，格式 `provider/model`，选项来自 `pi --list-models` |
 | `LITE_IDE_OFFLINE=1` | 离线模式：跳过自动更新检查与 Windows 备用 Shell 下载 |
 
 ---
@@ -94,6 +124,7 @@ npm run test:smoke
   - **Python** powered by bundled `pyright` with automatic virtualenv / `uv` / system interpreter discovery
 - **Inline Python Runner**: Streaming NDJSON run console, reusable Stdin + live `input()`, clickable tracebacks, and process-group termination.
 - **Integrated PTY Terminal**: Minimalist snow-themed `xterm.js` 6 + `node-pty` terminal per workspace.
+- **AI Collaborative Widgets**: Prompt-generated to-do lists, whiteboards and lightweight canvas tools with sandboxed HTML, immutable versions, shared JSON state and AI-operated frames.
 
 ### Quick Start
 
@@ -108,5 +139,13 @@ npm start
 
 Open `http://127.0.0.1:8787`, or launch the desktop shell with `npm run start:electron`.
 For CLI deployment, use `lite-ide --cwd /path/to/project --port 8787` or `docker compose up -d --build`.
+
+### AI Widgets
+
+Configure a provider with `pi auth login <provider>`, then open **Widgets** in the footer. Ask AI to create a to-do app or whiteboard, then keep prompting it to change tasks, fix errors or operate the canvas. Widget HTML versions, shared state and agent sessions are isolated per Workspace under `LITE_IDE_DATA_DIR/widgets/`.
+
+Run `npm run test:widget` for offline verification. Set `LITE_IDE_WIDGET_LIVE_TEST=1` before `npm run test:widget:live` to exercise the configured real model. Override the model for Lite IDE with `LITE_IDE_WIDGET_MODEL=provider/model` (see `pi --list-models`).
+
+For a custom provider, point `PI_CODING_AGENT_DIR` at a directory containing Pi's `models.json`, reference credentials with `$ENV_VAR`, and select its `provider/model`. The live test explicitly forwards `PI_CODING_AGENT_DIR`, `ARK_API_KEY`, and `ANTHROPIC_API_KEY` to its isolated server.
 
 [Architecture](docs/ide-architecture.md) · [Verification Matrix](docs/e2e-verification.md) · [License](LICENSE)

@@ -1,0 +1,173 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium } from "playwright-core";
+import WebSocket from "ws";
+import { CHROME_PATH } from "./lib/chrome.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/fixture-env.mjs";
+
+const root = mkdtempSync(join(tmpdir(), "lite-widget-browser-"));
+const cwd = join(root, "project");
+mkdirSync(cwd);
+const data = join(root, "data");
+let server;
+let browser;
+
+const html = `<!doctype html><style>body{font:16px system-ui;padding:24px}button{padding:10px;margin:4px}canvas{border:1px solid}</style><button id="counter">Clicked 0</button><span id="people">0</span><button id="download">Download</button><button id="boom">Boom</button><canvas id="board" width="20" height="20"></canvas><script>
+const button = document.querySelector('#counter');
+lite.state.watch((state) => { button.textContent = 'Clicked ' + (state.clicks || 0); });
+button.onclick = () => lite.state.change((draft) => { draft.clicks = (draft.clicks || 0) + 1; });
+lite.presence.watch((people) => { document.querySelector('#people').textContent = people.length; });
+document.querySelector('#download').onclick = () => lite.download(new Blob(['widget export'], {type:'text/plain'}), 'counter.txt');
+document.querySelector('#boom').onclick = () => { throw new Error('widget boom'); };
+</script>`;
+
+function trackWidgets(page) {
+	const sent = [];
+	const received = [];
+	page.on("websocket", socket => {
+		if (!socket.url().includes("/ws/widgets")) return;
+		socket.on("framesent", ({ payload }) => { try { sent.push(JSON.parse(String(payload))); } catch {} });
+		socket.on("framereceived", ({ payload }) => { try { received.push(JSON.parse(String(payload))); } catch {} });
+	});
+	return { sent, received };
+}
+
+async function createPage() {
+	const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+	page.setDefaultTimeout(15_000);
+	const traffic = trackWidgets(page);
+	await page.goto(`http://127.0.0.1:${server.port}`);
+	await page.locator(".conn-dot.ok").first().waitFor({ state: "attached" });
+	await page.locator(".footer-widgets-btn").click();
+	await page.locator(".widget-studio").waitFor();
+	return { page, ...traffic };
+}
+
+async function openCounter(page) {
+	await page.locator(".widget-gallery-controls select").selectOption({ label: "Persistence Counter" });
+	const frame = page.frameLocator(".widget-frame");
+	await frame.locator("#counter").waitFor();
+	return frame;
+}
+
+async function writeVersion(clientId, widgetId, nextHtml) {
+	const ws = new WebSocket(`ws://127.0.0.1:${server.port}/ws/widgets`);
+	await new Promise((resolve, reject) => { ws.once("open", resolve); ws.once("error", reject); });
+	const ready = new Promise(resolve => ws.once("message", function listener(raw) {
+		const message = JSON.parse(String(raw));
+		if (message.type === "ready") resolve(message);
+	}));
+	ws.send(JSON.stringify({ type: "hello", clientId, protocolVersion: 1 }));
+	await ready;
+	const requestId = randomUUID();
+	const result = new Promise((resolve, reject) => {
+		const timer = setTimeout(() => reject(new Error("write timed out")), 5000);
+		ws.on("message", function listener(raw) {
+			const message = JSON.parse(String(raw));
+			if (message.requestId !== requestId) return;
+			clearTimeout(timer);
+			resolve(message);
+		});
+	});
+	ws.send(JSON.stringify({ type: "write", requestId, widgetId, html: nextHtml }));
+	const response = await result;
+	ws.close();
+	assert.equal(response.ok, true);
+}
+
+try {
+	server = await startIsolatedHarness({ env: { LITE_IDE_CWD: cwd, ...profileEnv(data) } });
+	browser = await chromium.launch({ executablePath: CHROME_PATH });
+	const first = await createPage();
+	const page = first.page;
+	const errors = [];
+	page.on("pageerror", error => errors.push(error.message));
+	await page.locator(".widget-new-html summary").click();
+	await page.locator(".widget-new-html input").fill("Persistence Counter");
+	await page.locator(".widget-new-html textarea").fill(html);
+	await page.locator(".widget-new-html button[type=submit]").click();
+	let frame = page.frameLocator(".widget-frame");
+	await frame.locator("#counter").waitFor();
+	assert.equal(await frame.locator("#counter").textContent(), "Clicked 0");
+	await frame.locator("#counter").click();
+	for (let i = 0; i < 100 && (await frame.locator("#counter").textContent()) !== "Clicked 1"; i++) await page.waitForTimeout(25);
+	assert.equal(await frame.locator("#counter").textContent(), "Clicked 1");
+
+	const widgetFrame = page.frames().find(item => item !== page.mainFrame());
+	assert(widgetFrame, "sandboxed widget frame exists");
+	const sandbox = await widgetFrame.evaluate(() => ({
+		origin: location.origin,
+		cookie: (() => { try { return document.cookie || "empty"; } catch { return "blocked"; } })(),
+		parentStorage: (() => { try { return parent.localStorage.getItem("token") ?? "readable"; } catch { return "blocked"; } })(),
+	}));
+	assert.equal(sandbox.origin, "null");
+	assert.equal(sandbox.cookie, "blocked");
+	assert.equal(sandbox.parentStorage, "blocked");
+
+	const runId = randomUUID();
+	const subscription = first.sent.filter(message => message.type === "subscribe").at(-1);
+	assert(subscription, "frame subscription was sent");
+	await page.evaluate(({ runId, subscription }) => {
+		window.dispatchEvent(new CustomEvent("lite-widget:run", { detail: {
+			runId, widgetId: subscription.widgetId, frameId: subscription.frameId,
+			code: `const canvas=document.querySelector('#board'); const ctx=canvas.getContext('2d'); ctx.fillStyle='#ff0000'; ctx.fillRect(0,0,20,20); return {type:'image',mimeType:'image/png',data:canvas.toDataURL('image/png').split(',')[1]};`,
+		} }));
+	}, { runId, subscription });
+	for (let i = 0; i < 100 && !first.sent.some(message => message.type === "run_result" && message.runId === runId); i++) await page.waitForTimeout(25);
+	const runResult = first.sent.find(message => message.type === "run_result" && message.runId === runId);
+	assert(runResult, "image run result crossed the real frame bridge");
+	assert.equal(runResult.value.mimeType, "image/png");
+	assert(runResult.value.data.startsWith("iVBOR"));
+
+	let downloads = 0;
+	page.on("download", () => { downloads++; });
+	await frame.locator("#download").click();
+	await page.locator(".widget-download-dialog").waitFor();
+	await page.locator(".widget-download-dialog .button-secondary").click();
+	assert.equal(downloads, 0);
+	await frame.locator("#download").click();
+	const downloadEvent = page.waitForEvent("download");
+	await page.locator(".widget-download-dialog .button-primary").click();
+	const download = await downloadEvent;
+	assert.equal(download.suggestedFilename(), "counter.txt");
+	assert.equal(readFileSync(await download.path(), "utf8"), "widget export");
+
+	await frame.locator("#boom").click();
+	await page.locator(".widget-agent-message.error").waitFor();
+	assert.match(await page.locator(".widget-agent-message.error").textContent(), /widget boom/);
+
+	await page.reload();
+	await page.locator(".conn-dot.ok").first().waitFor({ state: "attached" });
+	await page.locator(".footer-widgets-btn").click();
+	frame = await openCounter(page);
+	assert.equal(await frame.locator("#counter").textContent(), "Clicked 1");
+
+	const second = await createPage();
+	const secondFrame = await openCounter(second.page);
+	assert.equal(await secondFrame.locator("#counter").textContent(), "Clicked 1");
+	for (let i = 0; i < 100 && (await frame.locator("#people").textContent()) !== "2"; i++) await page.waitForTimeout(25);
+	assert.equal(await frame.locator("#people").textContent(), "2");
+	await secondFrame.locator("#counter").click();
+	for (let i = 0; i < 100 && (await frame.locator("#counter").textContent()) !== "Clicked 2"; i++) await page.waitForTimeout(25);
+	assert.equal(await frame.locator("#counter").textContent(), "Clicked 2");
+	assert.equal(await secondFrame.locator("#counter").textContent(), "Clicked 2");
+
+	const clientId = await page.evaluate(() => sessionStorage.getItem("lite-ide-client-id"));
+	const widgetId = subscription.widgetId;
+	await writeVersion(clientId, widgetId, html.replaceAll("Clicked", "Version 2"));
+	for (let i = 0; i < 100 && (await frame.locator("#counter").textContent()) !== "Version 2: 2".replace(":", ""); i++) await page.waitForTimeout(25);
+	assert.equal(await frame.locator("#counter").textContent(), "Version 2 2");
+	await page.locator(".widget-version-select select").selectOption("1");
+	for (let i = 0; i < 100 && (await frame.locator("#counter").textContent()) !== "Clicked 2"; i++) await page.waitForTimeout(25);
+	assert.equal(await frame.locator("#counter").textContent(), "Clicked 2");
+	assert(errors.every(error => error.includes("widget boom")), `Unexpected host page errors: ${errors.join("\n")}`);
+	console.log("PASS widget sandbox, run/image bridge, downloads, errors, Presence, persistence, synchronization and version rollback");
+} finally {
+	await browser?.close();
+	await server?.stop();
+	rmSync(root, { recursive: true, force: true });
+}

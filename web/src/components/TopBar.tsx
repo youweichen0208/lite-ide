@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { FiArrowLeft, FiArrowRight, FiGitPullRequest, FiPlus, FiSidebar, FiX } from "react-icons/fi";
+import { FiArrowLeft, FiArrowRight, FiGitPullRequest, FiGrid, FiPlus, FiSidebar, FiX } from "react-icons/fi";
 import { useT } from "../i18n";
 import { FileTreeIcon } from "./FileTreeIcon";
 import type { PreviewFile } from "./FilePreview";
@@ -27,6 +27,8 @@ export interface TopBarProps {
 	onNavForward: () => void;
 	reviewOpen: boolean;
 	onCloseReview: () => void;
+	widgetsOpen: boolean;
+	onCloseWidgets: () => void;
 }
 
 /** winc-style 38px Editor card header: Back/Forward navigation, horizontal multi-tab strip, `+` quick open, and right-aligned file action slot. */
@@ -47,13 +49,15 @@ export const TopBar = memo(function TopBar({
 	onNavForward,
 	reviewOpen,
 	onCloseReview,
+	widgetsOpen,
+	onCloseWidgets,
 }: TopBarProps) {
 	const t = useT();
 	const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 	const searchTip = `${t("treeSearchFiles")} (${mac ? "⌘P" : "Ctrl+P"})`;
 	const backTip = `${t("codeNavBack")} (${mac ? "⌃⌘←" : "Ctrl+Alt+←"})`;
 	const forwardTip = `${t("codeNavForward")} (${mac ? "⌃⌘→" : "Ctrl+Alt+→"})`;
-	const hasActiveFile = !reviewOpen && !!activeTabKey;
+	const hasActiveFile = !reviewOpen && !widgetsOpen && !!activeTabKey;
 
 	return (
 		<header className="topbar ide-topbar ide-editor-header">
@@ -97,7 +101,7 @@ export const TopBar = memo(function TopBar({
 			<div className="winc-tabs-strip" role="tablist" aria-label={t("codeWorkspaceTitle")}>
 				{tabs.map((tab) => {
 					const key = editorTabKey(tab);
-					const isActive = !reviewOpen && key === activeTabKey;
+					const isActive = !reviewOpen && !widgetsOpen && key === activeTabKey;
 					const isDirty = isActive && dirtyTabKey === key;
 					return (
 						<div
@@ -152,6 +156,18 @@ export const TopBar = memo(function TopBar({
 							onClick={onCloseReview}
 						>
 							<FiX aria-hidden="true" />
+						</button>
+					</div>
+				)}
+
+				{widgetsOpen && (
+					<div role="tab" aria-selected="true" className="winc-tab is-active is-widget">
+						<span className="winc-tab-main">
+							<FiGrid className="winc-tab-review-icon" aria-hidden="true" />
+							<span className="winc-tab-name">{t("widgets")}</span>
+						</span>
+						<button type="button" className="winc-tab-close" aria-label={t("close")} title={t("close")} onClick={onCloseWidgets}>
+							<FiX />
 						</button>
 					</div>
 				)}

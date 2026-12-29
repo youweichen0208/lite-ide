@@ -10,6 +10,7 @@ flowchart LR
     LP["LeftPanel + FilesPanel\nWorkspace 严格隔离 + IDEA 文件树 + CodeOutline"]
     ED["CodeFileEditor (CM6) / RichMarkdownEditor\n无 Tab 单文档 + LRU 缓存 + 实时 Diff Gutter"]
     PYUI["PythonRunPanel\nIDEA Run Console + Stdin + Traceback 跳转"]
+    WID["WidgetStudio + WidgetFrame\nSandboxed HTML + Shared State + AI Tools"]
     TERM["SnowyTerminalPane + TermXterm\n冬日雪景 Canvas + 单 PTY"]
   end
 
@@ -17,6 +18,7 @@ flowchart LR
     WC["WorkbenchClient (WS v99)\n文件读写 / Watch / SCM / 终端 / Workspace"]
     LSP["server/language/ (/api/language/*)\nLanguageManager (LRU≤3) + 无泄漏 Overlay + ExternalTokens"]
     PYR["server/python-runner.ts (/api/python/*)\nNDJSON 流式执行 + python-env 解释器发现"]
+    WSR["server/widgets/ (/api/widgets/* + /ws/widgets v1)\nVersion Store + Live Hub + Restricted Pi Agent"]
     TSGO["typescript-lsp (tsgo 7.1.2)"]
     PYRT["pyright 1.1.414 (bundled)"]
     PTY["node-pty + ripgrep (rg) + git"]
@@ -27,9 +29,10 @@ flowchart LR
   LP & ED & TERM <--> WC
   ED & LP --> LSP
   PYUI --> PYR
+  WID <--> WSR
 ```
 
-- **协议边界**：WebSocket 保持 **v99**；LSP（`/api/language/*`）与 Python 运行（`/api/python/*`）全部走独立 HTTP 路由（复用 `originAllowed`、JSON Content-Type、`withToken`、`clientId` 与 `!switchingWorkspace && cwd === req.cwd` 校验），连旧服务端返回 404/非 JSON 时前端静默降级不抛错。
+- **协议边界**：核心 WebSocket 保持 **v99**；LSP（`/api/language/*`）与 Python 运行（`/api/python/*`）全部走独立 HTTP 路由（复用 `originAllowed`、JSON Content-Type、`withToken`、`clientId` 与 `!switchingWorkspace && cwd === req.cwd` 校验），连旧服务端返回 404/非 JSON 时前端静默降级不抛错。Widgets 使用独立 `/ws/widgets` v1 与 `/api/widgets/*`，不改变核心握手。
 
 ---
 
@@ -80,6 +83,7 @@ flowchart LR
 3. **打包态环境变量与签名**：剥离 `LITE_IDE_TOKEN` 及凭据变量；保留 `ELECTRON_RUN_AS_NODE=1`；Python 探测与执行始终注入 `PYTHONDONTWRITEBYTECODE=1` 避免污染 macOS 已签名应用包；所有子进程 `detached: true` + `killPidTree` 兜底。
 4. **生产终端防假死（`web/vite.config.ts` `fixXtermDecrqmEnum`）**：`@xterm/xterm@6.0.0/lib/xterm.mjs` 的 `InputHandler.requestMode` 在 Rollup 生产打包中会裁掉未赋值局部声明 `let r;` 但保留 `void 0 || (i = {})`，运行 `omp` 等发送 DECRQM 的 TUI 时抛出 `ReferenceError: i is not defined` 锁死写入队列。必须保留 `fixXtermDecrqmEnum()` 构建插件。
 5. **终端本地文件拖放**：Electron 通过 preload 的 `webUtils.getPathForFile()` 获取 OS-backed `File` 的绝对路径，Web 使用 `text/uri-list`；无法取得完整路径时只提示，不猜文件名或上传内容。`terminal_list` 公开实际 shell 的 `pathStyle`，前端按 POSIX、PowerShell 或 cmd 规则转义并插入当前 PTY，多路径以单个空格分隔，不自动回车；控制字符及 cmd 展开字符明确拒绝。
+6. **Widget 沙箱与 Agent 最小权限**：Widget 是单一 HTML 文档，通过不带 `allow-same-origin` 的 `srcDoc` iframe 运行；CSP 禁止网络连接、表单和对象嵌入，宿主仅接受来源窗口、Widget ID、帧 ID 和大小均匹配的消息。HTML/状态/运行结果上限分别为 2 MiB/1 MiB/1 MiB，Presence 4 KiB，下载 32 MiB 且必须宿主确认。`/ws/widgets` v1 独立承载版本、状态、Presence 和 Agent 事件，复用 Origin/Token/clientId/Workspace 校验。Pi `customTools` 仅注册 `widget_*`，禁用内置文件/Bash 工具与外部扩展；模型通过 `widget_frames` + `widget_run` 操作指定在线帧，可返回 JSON 或有界 PNG/JPEG。
 
 ---
 
