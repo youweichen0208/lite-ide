@@ -1,6 +1,6 @@
 /** Stage 4 end-to-end Playwright verification:
  *  CM6 read-only Cmd/Ctrl+F, F12 & Cmd/Ctrl+Click definition (single, multi-picker & external .d.ts),
- *  Shift+F12 references bottom panel, Hover tooltip, File Outline, Cmd+P Symbol search,
+ *  Shift+F12 references bottom panel, Hover tooltip, Cmd+P Symbol search,
  *  Back/Forward history, unsupported-language notice, and old-server HTML 404 graceful degradation. */
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -62,10 +62,9 @@ try {
 	await page.locator('.panel-files [data-tree-node="src/app.ts"]').click();
 	await page.locator(".code-workspace .fp-editor").waitFor();
 
-	// 1. File Outline in left sidebar footer shows formatSummary
-	await page.locator(".code-outline-item", { hasText: "formatSummary" }).waitFor();
-	await page.locator(".code-outline-item", { hasText: "formatSummary" }).click();
-	await page.locator('.code-workspace .cm-line[data-line="3"].from-tool').waitFor();
+	// 1. The code file opens without the removed left-sidebar Outline panel.
+	assert.equal(await page.locator(".code-outline").count(), 0);
+	await page.locator('.code-workspace .cm-line[data-line="3"]', { hasText: "formatSummary" }).waitFor();
 
 	// Helper: click exact token inside a CM6 line
 	const clickToken = async (lineNo, tokenText, modifiers = []) => {
@@ -134,19 +133,67 @@ try {
 	await clickToken(4, "calcTotal", ["Control"]);
 	await page.locator(".ide-topbar .fp-file-name", { hasText: "math.ts" }).waitFor();
 
-	// 5b. IDEA "Go to Declaration or Usages": Ctrl+Click on calcTotal declaration itself lists/jumps back to its usages in src/app.ts
+	// 5b. Ctrl+Click on the calcTotal declaration opens the Winc-style usages Peek without navigating.
 	await clickToken(2, "calcTotal", ["Control"]);
-	await page.waitForFunction(() =>
-		!!document.querySelector(".lsp-def-picker") ||
-		(document.querySelector(".ide-topbar .fp-file-name")?.textContent ?? "").includes("app.ts"),
-	);
-	if (await page.locator(".lsp-def-picker").count()) {
-		await page.locator(".lsp-def-picker-head", { hasText: /引用位置|Usages/ }).waitFor();
-		await page.locator(".lsp-def-picker-row", { hasText: "app.ts" }).first().click();
+	const usagePeek = page.locator(".lsp-def-picker.is-usages");
+	await usagePeek.waitFor();
+	assert.equal(await usagePeek.getAttribute("role"), "dialog");
+	assert((await page.locator(".ide-topbar .fp-file-name").innerText()).includes("math.ts"), "Peek leaves the source document open");
+	const peekTitle = await usagePeek.locator(".lsp-def-picker-title").innerText();
+	assert(peekTitle.includes("calcTotal") && /引用|usages/.test(peekTitle), `Unexpected Peek title: ${peekTitle}`);
+	assert.equal(await usagePeek.locator(".lsp-def-picker-source").innerText(), "src/math.ts");
+	assert.match(await usagePeek.locator(".lsp-def-picker-count").innerText(), /^2 处引用$|^2 usages$/);
+	const usageRows = usagePeek.locator(".lsp-def-picker-row");
+	assert.equal(await usageRows.count(), 2);
+	assert.equal(await usagePeek.locator(".lsp-def-picker-row", { hasText: "app.ts" }).count(), 2);
+	assert.equal(await usagePeek.locator(".lsp-def-badge").count(), 0, "Usage rows omit declaration badges");
+	assert.equal(await usageRows.nth(0).getAttribute("aria-selected"), "true");
+	const initialFooter = await usagePeek.locator(".lsp-def-picker-fullpath").innerText();
+	assert(initialFooter.includes("src/app.ts:"), `Unexpected initial Peek footer: ${initialFooter}`);
+	const initialLine = Number((await usageRows.nth(0).locator(".lsp-def-picker-line").innerText()).replace(":", ""));
+	await usagePeek.locator(`.lsp-def-peek-code .cm-line.from-tool[data-line="${initialLine}"]`).waitFor();
+	const initialPreviewLines = await usagePeek.locator(".lsp-def-peek-code .cm-line").allTextContents();
+	assert(initialPreviewLines.some(text => text.includes("export function formatSummary")), "Peek renders real src/app.ts source");
+	const previewTextColor = await usagePeek.locator(".lsp-def-peek-code .cm-content").evaluate(el => getComputedStyle(el).color);
+	const syntaxColors = await usagePeek.locator(".lsp-def-peek-code .cm-line span").evaluateAll(spans => spans.map(span => getComputedStyle(span).color));
+	assert(syntaxColors.some(color => color !== previewTextColor), "Peek applies the workspace syntax-highlight palette");
+	const initialLineNumbers = await usagePeek.locator(".lsp-def-peek-code .cm-lineNumbers .cm-gutterElement").allTextContents();
+	assert(initialLineNumbers.some(text => text.trim() === String(initialLine)), "Peek shows the selected source's real line numbers");
+
+	await page.keyboard.press("ArrowDown");
+	await page.waitForFunction(() => document.querySelectorAll(".lsp-def-picker.is-usages .lsp-def-picker-row")[1]?.getAttribute("aria-selected") === "true");
+	assert.equal(await usageRows.nth(0).getAttribute("aria-selected"), "false");
+	const selectedRow = usageRows.nth(1);
+	assert((await selectedRow.innerText()).includes("app.ts"));
+	const selectedLine = Number((await selectedRow.locator(".lsp-def-picker-line").innerText()).replace(":", ""));
+	const selectedLocation = `src/app.ts:${selectedLine}`;
+	await page.waitForFunction(expected => (document.querySelector(".lsp-def-picker-fullpath")?.textContent ?? "").includes(expected), selectedLocation);
+	const selectedFooter = await usagePeek.locator(".lsp-def-picker-fullpath").innerText();
+	assert.notEqual(selectedFooter, initialFooter, "ArrowDown updates the footer location");
+	await usagePeek.locator(`.lsp-def-peek-code .cm-line.from-tool[data-line="${selectedLine}"]`).waitFor();
+
+	if (shotDir) {
+		mkdirSync(shotDir, { recursive: true });
+		await page.screenshot({ path: join(shotDir, "usage-peek-1440-light.png") });
+		await page.evaluate(() => { document.documentElement.dataset.appearance = "dark"; });
+		await page.waitForTimeout(150);
+		await page.screenshot({ path: join(shotDir, "usage-peek-1440-dark.png") });
+		await page.evaluate(() => { document.documentElement.dataset.appearance = "light"; });
 	}
+
+	await page.keyboard.press("Enter");
+	await usagePeek.waitFor({ state: "detached" });
 	await page.locator(".ide-topbar .fp-file-name", { hasText: "app.ts" }).waitFor();
+	await page.locator(`.code-workspace .cm-line.from-tool[data-line="${selectedLine}"]`).waitFor();
 	await page.keyboard.press("Meta+[");
 	await page.locator(".ide-topbar .fp-file-name", { hasText: "math.ts" }).waitFor();
+
+	await clickToken(2, "calcTotal", ["Control"]);
+	const reopenedPeek = page.locator(".lsp-def-picker.is-usages");
+	await reopenedPeek.waitFor();
+	await page.keyboard.press("Escape");
+	await reopenedPeek.waitFor({ state: "detached" });
+	assert((await page.locator(".ide-topbar .fp-file-name").innerText()).includes("math.ts"), "Escape only dismisses the Peek");
 
 	// 6. Shift+F12 Find References on calcTotal -> opens bottom dock References tab with both files
 	await clickToken(2, "calcTotal");
@@ -170,16 +217,38 @@ try {
 	// 7. External read-only .d.ts definition (Array on line 3) -> opens read-only tab, NO currentFile chip
 	await clickToken(3, "Array");
 	await page.keyboard.press("F12");
-	// Array has multiple declarations across lib.*.d.ts -> either direct external tab or multi-def picker
+	// Array has multiple declarations across lib.*.d.ts -> either direct external tab or multi-definition Peek
 	await page.waitForFunction(() =>
 		!!document.querySelector(".lsp-def-picker") || !!document.querySelector(".fp-external-doc"),
 	);
 	if (await page.locator(".lsp-def-picker").count()) {
+		const definitionPeek = page.locator(".lsp-def-picker.is-peek.is-definitions");
+		await definitionPeek.waitFor();
+		assert.equal(await definitionPeek.getAttribute("role"), "dialog");
+		assert.equal(await definitionPeek.locator(".lsp-def-picker-list").getAttribute("role"), "listbox");
+		const definitionTitle = await definitionPeek.locator(".lsp-def-picker-title").innerText();
+		assert(definitionTitle.includes("Array") && /定义|definitions/.test(definitionTitle), `Unexpected definition Peek title: ${definitionTitle}`);
+		assert.equal(await definitionPeek.locator(".lsp-def-picker-source").innerText(), "src/app.ts");
+		const definitionRows = definitionPeek.locator(".lsp-def-picker-row");
+		const definitionCount = await definitionRows.count();
+		assert(definitionCount > 1, "Array opens multiple definitions");
+		assert.match(await definitionPeek.locator(".lsp-def-picker-count").innerText(), new RegExp(`^${definitionCount} 个定义$|^${definitionCount} definitions$`));
+		assert.equal(await definitionPeek.locator(".lsp-def-badge").count(), definitionCount, "Definition rows retain declaration badges");
+		await definitionPeek.locator(".lsp-def-peek-code .cm-line.from-tool").waitFor();
+		const definitionPreviewLines = await definitionPeek.locator(".lsp-def-peek-code .cm-line").allTextContents();
+		assert(definitionPreviewLines.some(text => text.includes("Array")), "Definition Peek renders the selected external declaration");
+		const definitionLineNumbers = await definitionPeek.locator(".lsp-def-peek-code .cm-lineNumbers .cm-gutterElement").allTextContents();
+		assert(definitionLineNumbers.some(text => /^\d+$/.test(text.trim())), "Definition Peek shows real external-file line numbers");
+		assert((await definitionPeek.locator(".lsp-def-picker-fullpath").innerText()).includes(".d.ts:"));
 		if (shotDir) {
 			mkdirSync(shotDir, { recursive: true });
 			await page.screenshot({ path: join(shotDir, "def-picker-1440-light.png") });
+			await page.evaluate(() => { document.documentElement.dataset.appearance = "dark"; });
+			await page.waitForTimeout(150);
+			await page.screenshot({ path: join(shotDir, "def-picker-1440-dark.png") });
+			await page.evaluate(() => { document.documentElement.dataset.appearance = "light"; });
 		}
-		await page.locator(".lsp-def-picker-row").first().click();
+		await definitionRows.first().click();
 	}
 	await page.locator(".fp-readonly-badge").waitFor();
 	assert.equal(await page.locator(".inputbox .attach-chip.current-file").count(), 0, "External read-only declaration must not attach currentFile chip");
@@ -270,7 +339,7 @@ try {
 	assert.equal(legacyLangRequests, afterFirst, "Once 404 is detected, subsequent file opens send zero /api/language requests");
 	assert.deepEqual(legacyErrors, [], `Old server 404 must produce zero JS errors: ${legacyErrors.join("; ")}`);
 
-	console.log("PASS Stage 4 code navigation: outline, hover, F12, Cmd+Click, Back/Forward, Shift+F12 references, external .d.ts read-only, Cmd+P symbol, read-only Cmd+F, unsupported notice, and 404 graceful degradation");
+	console.log("PASS Stage 4 code navigation: hover, F12, Cmd+Click, definition/usages Peek, Back/Forward, Shift+F12 references, external .d.ts read-only, Cmd+P symbol, read-only Cmd+F, unsupported notice, and 404 graceful degradation");
 } finally {
 	await browser?.close();
 	await server?.stop();

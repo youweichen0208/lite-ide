@@ -6,7 +6,7 @@ import { makeWinterScene, SNOW_CAP_SKY } from "../winter-art";
 import { randomUuid } from "../uuid";
 import { useT } from "../i18n";
 import type { ClientMessage } from "../types";
-import type { TerminalMeta, WorkbenchState } from "../use-workbench";
+import type { PushNotice, TerminalMeta, WorkbenchState } from "../use-workbench";
 import { TermXterm } from "./TermXterm";
 
 function prepareCanvas(canvas: HTMLCanvasElement, width: number, height: number, dpr: number) {
@@ -122,6 +122,7 @@ export interface SnowyTerminalPaneProps {
 	onToggleTerminal?: () => void;
 	workbench: WorkbenchState;
 	send: (msg: ClientMessage) => boolean;
+	pushNotice: PushNotice;
 	terminal: {
 		create: (meta: TerminalMeta) => void;
 		close: (id: string) => void;
@@ -135,9 +136,9 @@ export interface SnowyTerminalPaneProps {
 
 /** winc-style multi-terminal interactive shell framed in the snowy winter scene.
  *  Automatically attaches to (or spawns) a live PTY per workspace directory and supports `+` multi-tabs. */
-export function SnowyTerminalPane({ active, projectName, onToggleTerminal, workbench, send, terminal }: SnowyTerminalPaneProps) {
+export function SnowyTerminalPane({ active, projectName, onToggleTerminal, workbench, send, pushNotice, terminal }: SnowyTerminalPaneProps) {
 	const t = useT();
-	const cwd = workbench.state?.cwd ?? "";
+	const cwd = workbench.state?.workspaceRoot ?? workbench.state?.cwd ?? "";
 	const workspaceId = workbench.state?.workspaceId ?? null;
 	const autoSpawnedFor = useRef<string | null>(null);
 	const [activeTerminalId, setActiveTerminalId] = useState<string | null>(null);
@@ -160,6 +161,7 @@ export function SnowyTerminalPane({ active, projectName, onToggleTerminal, workb
 	// Auto-spawn a single shell for the active workspace once server terminal_list has arrived.
 	useEffect(() => {
 		if (!active || !workbench.ready || !workbench.terminalsLoaded || !workspaceId || !cwd) return;
+		if (workbench.projectWorkspaces?.workspaces.length && !workbench.state?.workspaceRoot) return;
 		if (workspaceTerminals.length > 0) {
 			autoSpawnedFor.current = workspaceId;
 			return;
@@ -199,10 +201,12 @@ export function SnowyTerminalPane({ active, projectName, onToggleTerminal, workb
 	};
 
 	const closeTerminalTab = (id: string) => {
+		if (!workspaceId) return;
 		if (workspaceTerminals.length <= 1) {
 			// Respawn a clean shell if closing the last terminal tab.
 			autoSpawnedFor.current = null;
 		}
+		send({ type: "terminal_kill", terminalId: id, workspaceId });
 		terminal.close(id);
 	};
 
@@ -322,6 +326,8 @@ export function SnowyTerminalPane({ active, projectName, onToggleTerminal, workb
 									cwd={current.cwd}
 									active={active}
 									send={send}
+									pushNotice={pushNotice}
+									pathStyle={current.pathStyle}
 									register={terminal.register}
 								/>
 							) : (

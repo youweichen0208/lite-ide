@@ -13,8 +13,8 @@ flowchart LR
     TERM["SnowyTerminalPane + TermXterm\n冬日雪景 Canvas + 单 PTY"]
   end
 
-  subgraph Server["Node 服务端（Express + WS v97 + 独立 HTTP 路由）"]
-    WC["WorkbenchClient (WS v97)\n文件读写 / Watch / SCM / 终端 / Workspace"]
+  subgraph Server["Node 服务端（Express + WS v99 + 独立 HTTP 路由）"]
+    WC["WorkbenchClient (WS v99)\n文件读写 / Watch / SCM / 终端 / Workspace"]
     LSP["server/language/ (/api/language/*)\nLanguageManager (LRU≤3) + 无泄漏 Overlay + ExternalTokens"]
     PYR["server/python-runner.ts (/api/python/*)\nNDJSON 流式执行 + python-env 解释器发现"]
     TSGO["typescript-lsp (tsgo 7.1.2)"]
@@ -29,7 +29,7 @@ flowchart LR
   PYUI --> PYR
 ```
 
-- **协议边界**：WebSocket 保持 **v97**；LSP（`/api/language/*`）与 Python 运行（`/api/python/*`）全部走独立 HTTP 路由（复用 `originAllowed`、JSON Content-Type、`withToken`、`clientId` 与 `!switchingWorkspace && cwd === req.cwd` 校验），连旧服务端返回 404/非 JSON 时前端静默降级不抛错。
+- **协议边界**：WebSocket 保持 **v99**；LSP（`/api/language/*`）与 Python 运行（`/api/python/*`）全部走独立 HTTP 路由（复用 `originAllowed`、JSON Content-Type、`withToken`、`clientId` 与 `!switchingWorkspace && cwd === req.cwd` 校验），连旧服务端返回 404/非 JSON 时前端静默降级不抛错。
 
 ---
 
@@ -79,6 +79,7 @@ flowchart LR
 2. **外部只读声明令牌（`server/language/external-tokens.ts`）**：高熵随机 token，绑定 `(clientId, cwd)` 且 LRU 有界；颁发前强制 `realpathSync` 校验——拒绝 `~/.lite-ide/`、`~/.lite-ide-desktop/`、`~/.pi/`、`~/.ssh/`、`DATA_DIR`、`.env*`，仅放行源码/声明后缀（`.d.ts`/`.ts`/`.js`/`.pyi`/`.py`/`.java` 等），读取上限 `2 MiB`。
 3. **打包态环境变量与签名**：剥离 `LITE_IDE_TOKEN` 及凭据变量；保留 `ELECTRON_RUN_AS_NODE=1`；Python 探测与执行始终注入 `PYTHONDONTWRITEBYTECODE=1` 避免污染 macOS 已签名应用包；所有子进程 `detached: true` + `killPidTree` 兜底。
 4. **生产终端防假死（`web/vite.config.ts` `fixXtermDecrqmEnum`）**：`@xterm/xterm@6.0.0/lib/xterm.mjs` 的 `InputHandler.requestMode` 在 Rollup 生产打包中会裁掉未赋值局部声明 `let r;` 但保留 `void 0 || (i = {})`，运行 `omp` 等发送 DECRQM 的 TUI 时抛出 `ReferenceError: i is not defined` 锁死写入队列。必须保留 `fixXtermDecrqmEnum()` 构建插件。
+5. **终端本地文件拖放**：Electron 通过 preload 的 `webUtils.getPathForFile()` 获取 OS-backed `File` 的绝对路径，Web 使用 `text/uri-list`；无法取得完整路径时只提示，不猜文件名或上传内容。`terminal_list` 公开实际 shell 的 `pathStyle`，前端按 POSIX、PowerShell 或 cmd 规则转义并插入当前 PTY，多路径以单个空格分隔，不自动回车；控制字符及 cmd 展开字符明确拒绝。
 
 ---
 
@@ -87,5 +88,6 @@ flowchart LR
 - **JetBrains IDEA Islands 浮岛骨架**：外框 `#ebedf0`（暗色同步令牌）、三张纯白 `#ffffff` 圆角卡片、对称 `8px` 间距；左侧统一 `260px`（收起 `56px` 窄轨，`< 1180px` 转浮层抽屉零幽灵占位）；顶栏 Web `40px` / macOS Electron `46px`，顶栏所有控件统一 `28px` 高度与 `3px` 间距；脏态「保存」采用与雪景呼应的冰蓝轻胶囊。
 - **macOS Electron 标题栏防撞**：`titleBarStyle: "hidden"` 红绿灯固定在 `(x: 18..70, y: 17..29)`；Workspace 切换器 `padding-left: 78px`；`.project-panel-toggle` 禁止 `position: fixed`；`.ide-workbench-root > .notices` 固定为底部居中 `position: fixed` 浮层 Toast，绝不挤压顶部栏。
 - **Workspace 严格隔离**：`FilesPanel` 在已选 Workspace（`workspaceProjects !== undefined`）下严格只渲染成员目录，不混入外部 `cwd`；`LeftPanel` 自动把越界 `cwd` 对齐到 `selectedGroup.paths[0]`；`workbench-client.ts` 静默忽略已切走 `workspaceId` 的过期 `terminal_create`。
+- **Workspace 根终端**：`server/workspace-roots.ts` 在 Workspace 数据目录下维护真实根目录和成员项目链接，并以排他写入自动创建静态默认 `AGENTS.md`；新 Workspace 立即生成，旧 Workspace 下次准备时补齐，用户删除后重建，已有内容（包括空文件与自定义内容）不覆盖。终端初始 `cwd` 是该根目录，因此 `ls` 列出 `AGENTS.md` 与成员项目。文件/LSP/SCM 继续使用真实项目 `cwd`；同组项目切换复用同一终端槽，PTY 初始目录及命令目录必须位于根目录或 `allowedRoots` 成员项目内。同步和删除 Workspace 只移除根目录中的链接，项目目录、`AGENTS.md` 与用户创建的其他普通文件不动，因此非空根目录保留，同名重建复用既有文件。
 - **IDEA 代码导航**：捕获阶段全局 Back/Forward（macOS `⌃⌘←/→`、`⌃⌘` 横向滚轮/横滑、`⌘[/]`、`⌘⌥←/→`、`Ctrl+Alt+←/→`、`Alt+←/→`、`Ctrl+-`、鼠标侧键 3/4）；`F12` / `⌘+Click` 支持「Go to Declaration or Usages」（在声明处点击弹出或直跳引用处），多目标弹出 IDEA 风格「选择定义」列表。
 - **实时 Diff Gutter 与回滚浮层**：`web/src/file-diff-markers.ts` 实时对比已保存基线与未保存草稿；点击红三角 `▸` 或绿竖条弹出 `DiffHunkPopover` 查看删除/改前内容、复制或一键可撤销回滚；相邻新增/修改行通过 `.join-bottom`（`border-radius: 0` + `height: calc(100% + 1px); margin-bottom: -1px`）无缝连成整条绿色竖条。

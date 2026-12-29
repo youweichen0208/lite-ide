@@ -3,7 +3,7 @@ import { EditorView, hoverTooltip, keymap, type Tooltip } from "@codemirror/view
 import type { LanguageHover, LanguageLocation } from "./language-client";
 
 export interface LspEditorCallbacks {
-	onDefinition: (line: number, col: number, anchorRect: { left: number; top: number; bottom: number }) => void;
+	onDefinition: (line: number, col: number, anchorRect: { left: number; top: number; bottom: number }, symbolLabel: string) => void;
 	onReferences: (line: number, col: number, symbolLabel: string) => void;
 	onHover: (line: number, col: number, signal: AbortSignal) => Promise<LanguageHover | null>;
 }
@@ -67,7 +67,7 @@ export function createLspEditorExtensions(callbacks: LspEditorCallbacks): Extens
 			left: coords?.left ?? rect.left + 80,
 			top: coords?.top ?? rect.top + 40,
 			bottom: coords?.bottom ?? rect.top + 60,
-		});
+		}, wordAt(view, pos));
 	};
 
 	const triggerRefsAt = (view: EditorView, pos: number) => {

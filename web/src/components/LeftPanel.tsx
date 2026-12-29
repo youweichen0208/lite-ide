@@ -29,19 +29,34 @@ import type { WorkspaceTreeProject } from "./FilesPanel";
 import type { ConnStatus } from "../use-workbench";
 import { useI18n } from "../i18n";
 import { WorkspaceBook } from "./WorkspaceBook";
+import { SideSearchPanel } from "./SideSearchPanel";
 
 function WorkspaceStart({ project = false, disabled, onClick }: { project?: boolean; disabled: boolean; onClick: () => void }) {
 	const { t } = useI18n();
 	const Icon = project ? LuFolderPlus : LuBookPlus;
 	const hintId = useId();
-	return <div className={project ? "workspace-welcome project-welcome" : "workspace-welcome"}>
-		<button type="button" className="workspace-start-create" disabled={disabled} onClick={onClick}
-			aria-haspopup="dialog" title={project ? t("projectStartHint") : undefined} aria-describedby={project ? undefined : hintId}>
-			<span>{t(project ? "workspaceAddFolder" : "workspaceNew")}</span>
-			<Icon aria-hidden="true" />
-		</button>
-		{!project && <small className="workspace-start-hint" id={hintId}>{t("workspaceStartHint")}</small>}
-	</div>;
+	return (
+		<div className={project ? "workspace-welcome project-welcome winc-empty-state" : "workspace-welcome winc-empty-state"}>
+			<div className="winc-empty-emblem" aria-hidden="true">
+				<Icon />
+			</div>
+			<h3 className="winc-empty-title">{t(project ? "projectEmptyTitle" : "workspaceEmptyTitle")}</h3>
+			<p className="workspace-start-hint winc-empty-desc" id={hintId}>
+				{t(project ? "projectStartHint" : "workspaceStartHint")}
+			</p>
+			<button
+				type="button"
+				className="workspace-start-create winc-empty-cta"
+				disabled={disabled}
+				onClick={onClick}
+				aria-haspopup="dialog"
+				aria-describedby={hintId}
+			>
+				<Icon aria-hidden="true" />
+				<span>{t(project ? "workspaceAddFolder" : "workspaceNew")}</span>
+			</button>
+		</div>
+	);
 }
 
 function LpMenuPopover({ menuKey, className = "", children, point }: { menuKey: string; className?: string; children: ReactNode; point?: { x: number; y: number } }) {
@@ -90,16 +105,6 @@ function LpMenuPopover({ menuKey, className = "", children, point }: { menuKey: 
 	);
 }
 
-function workspaceInitials(name?: string): string {
-	const clean = (name ?? "").trim();
-	if (!clean) return "WS";
-	const parts = clean.split(/[\s._-]+/).filter(Boolean);
-	if (parts.length >= 2) {
-		return (parts[0][0] + parts[1][0]).toUpperCase();
-	}
-	return clean.slice(0, 2).toUpperCase();
-}
-
 interface LeftPanelProps {
 	directoryCollapsed: boolean;
 	onToggleDirectory: () => void;
@@ -107,11 +112,15 @@ interface LeftPanelProps {
 	reviewOpen: boolean;
 	changedCount: number;
 	onShowFiles: () => void;
+	searchOpen: boolean;
 	onOpenSearch: () => void;
+	onCloseSearch: () => void;
+	onOpenMatch: (path: string, line: number, col: number) => void;
 	onToggleReview: () => void;
 	ready: boolean;
 	status: ConnStatus;
 	cwd: string;
+	workspaceRoot: string | null;
 	projects: ProjectSummary[];
 	projectWorkspaces: ProjectWorkspaceCatalog | null;
 	projectWorkspaceResult: Extract<ServerMessage, { type: "project_workspace_result" }> | null;
@@ -120,9 +129,10 @@ interface LeftPanelProps {
 		msg:
 			| { type: "list_projects" }
 			| Extract<ClientMessage, { type: "list_project_workspaces" | "project_workspace_action" }>
-			| { type: "set_cwd"; path: string; source?: "ui" }
+			| { type: "set_cwd"; path: string; source?: "ui"; workspaceRoot?: string }
 			| { type: "remove_project"; path: string }
-			| { type: "browse_dirs"; path?: string },
+			| { type: "browse_dirs"; path?: string }
+			| Extract<ClientMessage, { type: "search_content" }>,
 	) => boolean;
 	active: boolean;
 }
@@ -134,11 +144,15 @@ export const LeftPanel = memo(function LeftPanel({
 	reviewOpen,
 	changedCount,
 	onShowFiles,
+	searchOpen,
 	onOpenSearch,
+	onCloseSearch,
+	onOpenMatch,
 	onToggleReview,
 	ready,
 	status,
 	cwd,
+	workspaceRoot,
 	projects,
 	projectWorkspaces,
 	projectWorkspaceResult,
@@ -168,6 +182,7 @@ export const LeftPanel = memo(function LeftPanel({
 
 	const switcherRef = useRef<HTMLDivElement>(null);
 	const switcherButton = useRef<HTMLButtonElement>(null);
+	const searchButton = useRef<HTMLButtonElement>(null);
 	const workspaceDialog = useDialogFocus<HTMLFormElement>();
 	const projectRenameDialog = useDialogFocus<HTMLFormElement>();
 
@@ -184,25 +199,25 @@ export const LeftPanel = memo(function LeftPanel({
 		setWorkspaceOpen(false);
 		autoSyncedCwdRef.current = "";
 		const target = groups.find((g) => g.id === id);
-		if (target && target.paths.length > 0 && !target.paths.includes(cwd)) {
-			send({ type: "set_cwd", path: target.paths[0], source: "ui" });
+		if (target) {
+			const path = target.paths.includes(cwd) ? cwd : target.paths[0] ?? cwd;
+			send({ type: "set_cwd", path, source: "ui", workspaceRoot: target.root });
 		}
 	};
 
 	const autoSyncedCwdRef = useRef("");
 	useEffect(() => {
-		if (!ready || status !== "open" || !selectedGroup) return;
-		if (selectedGroup.paths.length === 0) return;
-		if (selectedGroup.paths.includes(cwd)) {
+		if (!ready || status !== "open" || !selectedGroup?.root) return;
+		const targetPath = selectedGroup.paths.includes(cwd) ? cwd : selectedGroup.paths[0] ?? cwd;
+		if (workspaceRoot === selectedGroup.root && (selectedGroup.paths.length === 0 || selectedGroup.paths.includes(cwd))) {
 			autoSyncedCwdRef.current = "";
 			return;
 		}
-		const targetPath = selectedGroup.paths[0];
-		const syncKey = `${selectedGroup.id}\0${targetPath}`;
+		const syncKey = `${selectedGroup.id}\0${targetPath}\0${selectedGroup.root}`;
 		if (autoSyncedCwdRef.current === syncKey) return;
 		autoSyncedCwdRef.current = syncKey;
-		send({ type: "set_cwd", path: targetPath, source: "ui" });
-	}, [ready, status, selectedGroup, cwd, send]);
+		send({ type: "set_cwd", path: targetPath, source: "ui", workspaceRoot: selectedGroup.root });
+	}, [ready, status, selectedGroup, cwd, workspaceRoot, send]);
 
 	const changeWorkspace = (action: ProjectWorkspaceAction) => {
 		if (!ready || !projectWorkspaces || workspacePending) return;
@@ -230,9 +245,9 @@ export const LeftPanel = memo(function LeftPanel({
 			setProjectRename(null);
 		} else if (finished.kind === "add") {
 			setPicking(false);
-			if (finished.path && finished.path !== cwd) send({ type: "set_cwd", path: finished.path, source: "ui" });
+			if (finished.path && finished.path !== cwd) send({ type: "set_cwd", path: finished.path, source: "ui", workspaceRoot: selectedGroup.root });
 		}
-	}, [projectWorkspaceResult, workspacePending, cwd, send, t]);
+	}, [projectWorkspaceResult, workspacePending, cwd, selectedGroup?.root, send, t]);
 
 	useEffect(() => {
 		if (!openMenu) return;
@@ -278,7 +293,7 @@ export const LeftPanel = memo(function LeftPanel({
 		Number(b.path === cwd) - Number(a.path === cwd) || a.path.localeCompare(b.path),
 	);
 
-	const activeBadgeText = workspaceInitials(selectedGroup?.name || projectName(cwd));
+	const hasActiveWorkspaceProjects = !!selectedGroup && sortedProjects.length > 0;
 	const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 	const searchTip = `${t("treeSearchFiles")} (${mac ? "⌘P" : "Ctrl+P"})`;
 
@@ -305,7 +320,11 @@ export const LeftPanel = memo(function LeftPanel({
 				aria-label={selectedGroup ? `${t("desktopWorkspace")} · ${selectedGroup.name}` : t("workspaceSelect")}
 				aria-expanded={workspaceOpen} aria-haspopup="dialog"
 				onClick={() => { setGroupQuery(""); setWorkspaceOpen(value => !value); }}>
-				<span className="winc-ws-badge" aria-hidden="true">{activeBadgeText}</span>
+				{selectedGroup ? (
+					<img className="winc-ws-icon" src="/workspace-book.png" alt="" />
+				) : (
+					<span className="winc-ws-badge is-empty" aria-hidden="true"><LuBookPlus /></span>
+				)}
 				<small>{t("terminalWorkspace")}</small>
 				<span>{selectedGroup?.name ?? t("workspaceSelect")}</span>
 				<FiChevronDown aria-hidden="true" />
@@ -374,9 +393,11 @@ export const LeftPanel = memo(function LeftPanel({
 							</button>
 							<button
 								type="button"
-								className="winc-left-tab-btn topbar-search-btn"
+								ref={searchButton}
+								className={`winc-left-tab-btn topbar-search-btn${searchOpen ? " active" : ""}`}
 								aria-label={searchTip}
 								title={searchTip}
+								aria-pressed={searchOpen}
 								onClick={onOpenSearch}
 							>
 								<FiSearch aria-hidden="true" />
@@ -397,7 +418,7 @@ export const LeftPanel = memo(function LeftPanel({
 				)}
 				<div className="workspace-actions winc-workspace-row" role="group" aria-label={t("quickActions")}>
 					{workspaceSwitcherNode}
-					{!directoryCollapsed && <div ref={setTreeToolbarHost} className="winc-tree-toolbar-host" />}
+					{!directoryCollapsed && hasActiveWorkspaceProjects && <div ref={setTreeToolbarHost} className="winc-tree-toolbar-host" />}
 				</div>
 				{workspaceError && <p className="workspace-group-error" role="alert">{workspaceError}</p>}
 
@@ -416,23 +437,23 @@ export const LeftPanel = memo(function LeftPanel({
 					</div>
 				)}
 
-				<div className="sidebar-body">
-					{!selectedGroup && (
-						<div className="workspace-directory">
+			<div className="sidebar-body">
+				{searchOpen && selectedGroup ? <SideSearchPanel key={cwd} cwd={cwd} send={send} onClose={() => {
+					onCloseSearch();
+					requestAnimationFrame(() => searchButton.current?.focus());
+				}} onOpenMatch={onOpenMatch} /> : <>
+				{projectWorkspaces !== null && !selectedGroup && (
+						<div className="workspace-directory winc-empty-directory">
 							<WorkspaceStart disabled={workspaceBusy} onClick={() => { setWorkspaceName(""); setWorkspaceForm("create"); }} />
 						</div>
 					)}
 					{selectedGroup && sortedProjects.length === 0 && (
-						<div className="workspace-directory">
-							<div className="panel-projects" role="region" aria-label={t("workspaceProjects")}>
-								<div className="projects-scroll">
-									<WorkspaceStart project disabled={workspaceBusy} onClick={() => setPicking(true)} />
-								</div>
-							</div>
+						<div className="workspace-directory winc-empty-directory">
+							<WorkspaceStart project disabled={workspaceBusy} onClick={() => setPicking(true)} />
 						</div>
 					)}
-					<div className="sidebar-files-section">
-						{renderFilesSection(projectWorkspaces === null ? [] : selectedGroup ? sortedProjects.map((p) => {
+					{hasActiveWorkspaceProjects && <div className="sidebar-files-section">
+						{renderFilesSection(sortedProjects.map((p) => {
 							const isActive = cwd === p.path;
 							return {
 								path: p.path,
@@ -441,7 +462,7 @@ export const LeftPanel = memo(function LeftPanel({
 								pending: false,
 								contextMenuKey: `proj:${p.path}`,
 								onSelect: () => {
-									if (!isActive) send({ type: "set_cwd", path: p.path, source: "ui" });
+									if (!isActive) send({ type: "set_cwd", path: p.path, source: "ui", workspaceRoot: selectedGroup.root });
 								},
 								onMouseLeave: () => setConfirmDel((k) => (k === `proj:${p.path}` ? null : k)),
 								onContextMenu: (event) => {
@@ -477,9 +498,9 @@ export const LeftPanel = memo(function LeftPanel({
 									</div>
 								) : null,
 							};
-						}) : undefined, directoryCollapsed ? null : treeToolbarHost)}
-					</div>
-				</div>
+						}), directoryCollapsed ? null : treeToolbarHost)}
+					</div>}
+				</>}
 			</div>
 
 			{projectRename && <div className="wiki-modal-backdrop"><form ref={projectRenameDialog} className="wiki-confirm workspace-name-dialog" role="dialog" aria-modal="true" aria-label={t("projectRenameTitle")} onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setProjectRename(null); } }} onSubmit={event => { event.preventDefault(); changeWorkspace({ kind: "rename_project", ...projectRename }); }}>
@@ -510,6 +531,7 @@ export const LeftPanel = memo(function LeftPanel({
 				/>,
 				document.querySelector(".design-workspace") ?? document.body,
 			)}
+		</div>
 		</aside>
 	);
 });

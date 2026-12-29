@@ -45,7 +45,7 @@ try {
 	const desktop = await start("desktop-data", sharedFile);
 	assert.equal(existsSync(legacyFile), false, "the desktop's own catalog is merged once");
 	assert.equal(existsSync(`${legacyFile}.merged`), true);
-	assert.deepEqual(JSON.parse(readFileSync(sharedFile, "utf8")).workspaces, [{ id: "old-desktop", name: "Desktop", paths: [project] }]);
+	assert.deepEqual(JSON.parse(readFileSync(sharedFile, "utf8")).workspaces.map(group => ({ id: group.id, name: group.name, paths: group.paths })), [{ id: "old-desktop", name: "Desktop", paths: [project] }]);
 
 	const a = await client(cli, "shared-cli");
 	const b = await client(desktop, "shared-desktop");

@@ -5,23 +5,24 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { _electron as electron } from "playwright-core";
-import { fixtureDataDir } from "./lib/fixture-env.mjs";
 import { testEnv } from "./lib/test-env.mjs";
+import { workspaceFixture } from "./lib/workbench-navigation.mjs";
 
-const base = mkdtempSync(join(tmpdir(), "lite-ide-rendering-"));
+const base = mkdtempSync(join(process.platform === "win32" ? tmpdir() : "/tmp", "r-"));
 const cwd = join(base, "project");
 const output = resolve(process.env.LITE_IDE_RENDER_OUTPUT || "tests/scratch/rendering");
 mkdirSync(cwd, { recursive: true });
 mkdirSync(output, { recursive: true });
 writeFileSync(join(cwd, "README.md"), "# Lite IDE Desktop Rendering\n\n中文与 English 混排渲染验收。\n");
 writeFileSync(join(cwd, "app.ts"), "export function greet(name: string): string {\n\treturn `hello ${name}`;\n}\n");
+const dropPath = join(cwd, "drop target's.md");
+writeFileSync(dropPath, "# Electron terminal drop target\n");
 
 let app;
 try {
 	const scales = process.platform === "win32" ? [1, 1.25] : [1];
 	for (const scale of scales) {
 		const executablePath = process.argv[2] ? resolve(process.argv[2]) : undefined;
-		const dataDir = fixtureDataDir(join(base, `data-${scale}`));
 		app = await electron.launch({
 			...(executablePath ? { executablePath } : {}),
 			args: [
@@ -31,10 +32,10 @@ try {
 			],
 			env: {
 				...testEnv(),
+				...workspaceFixture(join(base, `data-${scale}`), [cwd]),
 				HOME: base,
 				USERPROFILE: base,
 				LITE_IDE_CWD: cwd,
-				LITE_IDE_DATA_DIR: dataDir,
 			},
 		});
 
@@ -49,6 +50,19 @@ try {
 
 		const pageErrors = [];
 		page.on("pageerror", (err) => pageErrors.push(err.message));
+		const terminalLists = [];
+		const terminalResizes = [];
+		page.on("websocket", socket => {
+			socket.on("framereceived", ({ payload }) => {
+				const msg = JSON.parse(String(payload));
+				if (msg.type === "terminal_list") terminalLists.push(msg);
+			});
+			socket.on("framesent", ({ payload }) => {
+				const msg = JSON.parse(String(payload));
+				if (msg.type === "terminal_resize") terminalResizes.push(msg);
+			});
+		});
+		await page.reload();
 
 		await page.locator(".ide-workbench-root").waitFor();
 		await page.locator(".ide-shell").waitFor();
@@ -71,6 +85,50 @@ try {
 		const innerWidth = await page.evaluate(() => window.innerWidth);
 		if (innerWidth >= 900) {
 			await page.locator(".snowy-terminal-pane .xterm-screen").waitFor();
+			const terminalResizer = page.locator(".ide-terminal-resizer");
+			await terminalResizer.focus();
+			await page.keyboard.press("Home");
+			for (let i = 0; i < 19; i++) await page.keyboard.press("ArrowLeft");
+			for (let i = 0; i < 100 && !terminalResizes.some(msg => msg.cols >= 80); i++) await sleep(20);
+			assert(terminalResizes.some(msg => msg.cols >= 80), "Electron terminal must be wide enough for an exact DROP_OK line");
+			for (let i = 0; i < 100 && !terminalLists.some(msg => msg.terminals.length > 0 && msg.terminals.every(item => item.pathStyle)); i++) {
+				await sleep(20);
+			}
+			assert(terminalLists.some(msg => msg.terminals.length > 0 && msg.terminals.every(item => item.pathStyle)),
+				"Electron terminal_list must expose pathStyle before a drop");
+
+			await page.evaluate(() => {
+				const input = document.createElement("input");
+				input.id = "terminal-drop-test-file";
+				input.type = "file";
+				input.hidden = true;
+				document.body.append(input);
+			});
+			const fileInput = page.locator("#terminal-drop-test-file");
+			await fileInput.setInputFiles(dropPath);
+			const dropOutput = `DROP_OK:${dropPath}`;
+			await page.locator(".snowy-terminal-pane .xterm-helper-textarea").focus();
+			await page.keyboard.type("node -p \"'DROP_OK:' + process.argv[1]\" ");
+			await page.locator(".snowy-terminal-pane .term-xterm").evaluate((host) => {
+				const input = document.querySelector("#terminal-drop-test-file");
+				const dataTransfer = new DataTransfer();
+				for (const file of input.files) dataTransfer.items.add(file);
+				host.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer }));
+				host.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
+			});
+			await fileInput.evaluate(input => input.remove());
+			await sleep(200);
+			const terminalLines = await page.locator(".snowy-terminal-pane .term-xterm").evaluate(host => host.__xtermLines?.() ?? []);
+			assert(!terminalLines.includes(dropOutput), "Electron drop must not execute the command before manual Enter");
+			await page.keyboard.press("Enter");
+			await page.waitForFunction(expected => document.querySelector(".snowy-terminal-pane .term-xterm")?.__xtermLines?.().includes(expected), dropOutput);
+			const resizeBox = await terminalResizer.boundingBox();
+			const resizeX = resizeBox.x + resizeBox.width / 2, resizeY = resizeBox.y + resizeBox.height / 2;
+			await page.mouse.move(resizeX, resizeY);
+			await page.mouse.down();
+			await page.mouse.move(resizeX + 320, resizeY, { steps: 5 });
+			await page.mouse.up();
+			await page.waitForFunction(() => document.querySelector(".ide-terminal-resizer")?.getAttribute("aria-valuenow") === "440");
 		}
 
 		const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);

@@ -88,8 +88,8 @@ try {
 	await page.locator('.panel-files [data-tree-node="solution.py"]').click();
 	await page.locator(".code-workspace .fp-code-editor").waitFor();
 
-	// 1. Python LSP Outline + Status + Cross-file F12 Go-to-Definition
-	await page.locator(".code-outline-item", { hasText: "solve" }).waitFor();
+	// 1. Python LSP Status + Cross-file F12 Go-to-Definition (no sidebar Outline panel)
+	assert.equal(await page.locator(".code-outline").count(), 0);
 	await page.locator(".lsp-status-trigger", { hasText: /LSP Py/ }).waitFor();
 
 	const line9 = page.locator('.code-workspace .cm-line[data-line="9"]');
@@ -148,7 +148,7 @@ try {
 		(document.querySelector(".ide-topbar .fp-file-name")?.textContent ?? "").includes("solution.py"),
 	);
 	if (await page.locator(".lsp-def-picker").count()) {
-		await page.locator(".lsp-def-picker-head", { hasText: /引用位置|Usages/ }).waitFor();
+		await page.locator(".lsp-def-picker.is-usages .lsp-def-picker-head", { hasText: /two_sum/ }).waitFor();
 		await page.locator(".lsp-def-picker-row", { hasText: "solution.py" }).first().click();
 	}
 	await page.locator(".ide-topbar .fp-file-name", { hasText: "solution.py" }).waitFor();
@@ -188,7 +188,7 @@ try {
 	await page.locator(".py-run-status.is-warn").waitFor();
 
 	assert.deepEqual(errors, [], `Unexpected page errors: ${errors.join("; ")}`);
-	console.log("PASS Python IDE: Pyright LSP (hover/F12/outline/status), gutter ▶, Stdin coding problem, clickable traceback, and Stop");
+	console.log("PASS Python IDE: Pyright LSP (hover/F12/usages Peek/status), gutter ▶, Stdin coding problem, clickable traceback, and Stop");
 } finally {
 	await browser?.close();
 	await server?.stop();

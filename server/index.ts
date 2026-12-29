@@ -178,9 +178,10 @@ onWorkspaceFileSaved((cwd, absPath) => {
 });
 
 const unwatchWorkspaces = projectWorkspaces.watch((catalog) => {
-	for (const subscriber of workspaceSubscribers) {
-		subscriber({ type: "project_workspaces", catalog });
-	}
+	try {
+		const prepared = projectWorkspaces.prepareRoots(catalog);
+		for (const subscriber of workspaceSubscribers) subscriber({ type: "project_workspaces", catalog: prepared });
+	} catch { /* Retry materialization on the next catalog request. */ }
 });
 
 const service = {
@@ -527,6 +528,7 @@ wss.on("connection", (ws) => {
 					initialCwd: CWD,
 					stateStore: clientStateStore,
 					terminals: terminalRegistry,
+					workspaces: projectWorkspaces,
 					isQuiesced: () => quiesced,
 					onCwdChange: () => {
 						languageMgr.evictClient(cid);
@@ -537,7 +539,7 @@ wss.on("connection", (ws) => {
 			clientId = cid;
 			phase = "attached";
 			workspaceSubscribers.add(send);
-			send({ type: "project_workspaces", catalog: projectWorkspaces.read() });
+			send({ type: "project_workspaces", catalog: projectWorkspaces.prepareRoots(projectWorkspaces.read()) });
 			client.attach(send);
 			return;
 		}
@@ -546,9 +548,12 @@ wss.on("connection", (ws) => {
 
 		if (msg.type === "list_project_workspaces") {
 			workspaceSubscribers.add(send);
-			send({ type: "project_workspaces", catalog: projectWorkspaces.read() });
+			send({ type: "project_workspaces", catalog: projectWorkspaces.prepareRoots(projectWorkspaces.read()) });
 			return;
 		}
+
+		const client = clientsById.get(clientId);
+		if (!client) return;
 		if (msg.type === "project_workspace_action") {
 			if (typeof msg.requestId !== "string" || !msg.requestId || msg.requestId.length > 200) {
 				send({ type: "project_workspace_result", requestId: String(msg.requestId ?? ""), ok: false, error: "Invalid request ID" });
@@ -556,20 +561,19 @@ wss.on("connection", (ws) => {
 			}
 			try {
 				const result = projectWorkspaces.apply(msg.revision, msg.action);
+				const prepared = projectWorkspaces.prepareRoots(result.catalog);
 				workspaceSubscribers.add(send);
 				for (const subscriber of workspaceSubscribers) {
-					subscriber({ type: "project_workspaces", catalog: result.catalog });
+					subscriber({ type: "project_workspaces", catalog: prepared });
 				}
 				send({ type: "project_workspace_result", requestId: msg.requestId, ok: true, workspaceId: result.workspaceId });
 			} catch (error) {
-				try { send({ type: "project_workspaces", catalog: projectWorkspaces.read() }); } catch { /* ignore */ }
+				try { send({ type: "project_workspaces", catalog: projectWorkspaces.prepareRoots(projectWorkspaces.read()) }); } catch { /* ignore */ }
 				send({ type: "project_workspace_result", requestId: msg.requestId, ok: false, error: error instanceof Error ? error.message : String(error) });
 			}
 			return;
 		}
 
-		const client = clientsById.get(clientId);
-		if (!client) return;
 		void client.handle(msg, send).catch((err) => {
 			console.error(`[ws] handler for "${msg.type}" threw:`, err instanceof Error ? err.stack ?? err.message : err);
 			send({ type: "notice", level: "error", text: `请求处理失败（${msg.type}）：${err instanceof Error ? err.message : String(err)}` });

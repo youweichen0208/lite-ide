@@ -15,6 +15,7 @@ import { FilesService, workspacePath, isRealPathInWorkspace } from "./files-serv
 import { CodeSearch } from "./code-search.js";
 import { browseDirs } from "./dir-browser.js";
 import { projectRootKey, type ProjectRootKey, type TerminalRegistry } from "./terminal-registry.js";
+import type { ProjectWorkspaceStore } from "./project-workspaces.js";
 
 export type SendFn = (msg: ServerMessage) => void;
 
@@ -23,6 +24,7 @@ export interface WorkbenchClientDeps {
 	initialCwd: string;
 	stateStore: ClientStateStore;
 	terminals: TerminalRegistry;
+	workspaces: ProjectWorkspaceStore;
 	isQuiesced: () => boolean;
 	onCwdChange?: (nextCwd: string) => void;
 }
@@ -31,6 +33,7 @@ export class WorkbenchClient {
 	readonly clientId: string;
 	cwd: string;
 	workspaceId: ProjectRootKey | null;
+	workspaceRoot: string | null = null;
 	switchingWorkspace = false;
 	lastDetachedAt = 0;
 
@@ -39,6 +42,7 @@ export class WorkbenchClient {
 	private readonly sockets = new Set<SendFn>();
 	private readonly stateStore: ClientStateStore;
 	private readonly terminals: TerminalRegistry;
+	private readonly workspaces: ProjectWorkspaceStore;
 	private readonly isQuiesced: () => boolean;
 	private readonly onCwdChange?: (nextCwd: string) => void;
 	private readonly files: FilesService;
@@ -48,6 +52,7 @@ export class WorkbenchClient {
 		this.clientId = deps.clientId;
 		this.stateStore = deps.stateStore;
 		this.terminals = deps.terminals;
+		this.workspaces = deps.workspaces;
 		this.isQuiesced = deps.isQuiesced;
 		this.onCwdChange = deps.onCwdChange;
 
@@ -108,6 +113,7 @@ export class WorkbenchClient {
 		return {
 			cwd: this.cwd,
 			workspaceId: this.workspaceId,
+			workspaceRoot: this.workspaceRoot,
 			rev: ++this.rev,
 		};
 	}
@@ -158,7 +164,20 @@ export class WorkbenchClient {
 					return;
 				}
 				const target = resolve(msg.path);
-				if (!this.isDirectory(target)) {
+				let workspaceRoot: string | null = null;
+				let terminalRoots = [target];
+				let terminalKey = projectRootKey(target);
+				if (msg.workspaceRoot) {
+					const group = this.workspaces.prepareRoots(this.workspaces.read()).workspaces.find(entry => entry.root === msg.workspaceRoot);
+					if (!group) {
+						send({ type: "cwd_result", ok: false, cwd: this.cwd, requestId: msg.requestId, error: "Workspace 不存在或已删除" });
+						return;
+					}
+					workspaceRoot = group.root!;
+					terminalKey = projectRootKey(workspaceRoot);
+					terminalRoots = [workspaceRoot, ...group.paths];
+				}
+				if (!this.isDirectory(target) || !terminalKey) {
 					send({ type: "cwd_result", ok: false, cwd: this.cwd, requestId: msg.requestId, error: `目录不存在：${msg.path}` });
 					return;
 				}
@@ -168,7 +187,9 @@ export class WorkbenchClient {
 					this.files.unwatchDir();
 					this.files.unwatchGit();
 					this.cwd = target;
-					this.workspaceId = projectRootKey(target);
+					this.workspaceId = terminalKey;
+					this.workspaceRoot = workspaceRoot;
+					this.terminals.ensure(terminalKey, terminalRoots);
 					this.stateStore.remember(this.clientId, target);
 					this.onCwdChange?.(target);
 					this.terminals.reap();
@@ -287,6 +308,10 @@ export class WorkbenchClient {
 				const id = msg.terminalId || randomUUID();
 				const cols = Math.max(10, Math.min(400, msg.cols ?? 80));
 				const rows = Math.max(4, Math.min(200, msg.rows ?? 24));
+				if (this.workspaceRoot) {
+					const group = this.workspaces.prepareRoots(this.workspaces.read()).workspaces.find(entry => entry.root === this.workspaceRoot);
+					if (group) this.terminals.ensure(key, [this.workspaceRoot, ...group.paths]);
+				}
 				const mgr = this.terminals.ensure(key);
 				if (msg.command) {
 					mgr.runCommand(id, msg.command, cols, rows, this.cwd);

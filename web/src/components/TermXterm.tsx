@@ -3,9 +3,13 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import "@xterm/xterm/css/xterm.css";
-import type { ClientMessage } from "../types";
+import type { ClientMessage, TerminalPathStyle } from "../types";
 import { buildTermTheme, THEME_CHANGE_EVENT } from "../theme";
 import { classifyTerminalPaste } from "../terminal-paste";
+import { desktopAPI } from "../desktop";
+import { formatTerminalPaths, parseTerminalUriList } from "../terminal-file-drop";
+import { useT } from "../i18n";
+import type { PushNotice } from "../use-workbench";
 
 interface TermContainerElement extends HTMLDivElement {
 	__xtermLines?: () => string[];
@@ -26,6 +30,8 @@ interface TermXtermProps {
 	/** Whether this terminal is the visible one. */
 	active: boolean;
 	send: (msg: ClientMessage) => boolean;
+	pushNotice: PushNotice;
+	pathStyle?: TerminalPathStyle;
 	register: (
 		workspaceId: string,
 		id: string,
@@ -44,11 +50,20 @@ export function TermXterm({
 	cwd,
 	active,
 	send,
+	pushNotice,
+	pathStyle,
 	register,
 }: TermXtermProps) {
+	const t = useT();
 	const containerRef = useRef<HTMLDivElement>(null);
 	const activeRef = useRef(active);
 	activeRef.current = active;
+	const pathStyleRef = useRef(pathStyle);
+	pathStyleRef.current = pathStyle;
+	const pushNoticeRef = useRef(pushNotice);
+	pushNoticeRef.current = pushNotice;
+	const tRef = useRef(t);
+	tRef.current = t;
 	const onVisible = useRef<(() => void) | null>(null);
 	// Only consume the local request once the visible tab has a measured grid.
 	const needsShell = useRef(createShell);
@@ -156,6 +171,55 @@ export function TermXterm({
 		};
 		container.addEventListener("paste", onPaste, true);
 
+		const onDragOver = (event: DragEvent) => {
+			const transfer = event.dataTransfer;
+			if (!transfer || (!transfer.types.includes("Files") && !transfer.types.includes("text/uri-list"))) return;
+			event.preventDefault();
+			transfer.dropEffect = "copy";
+		};
+		const onDrop = (event: DragEvent) => {
+			const transfer = event.dataTransfer;
+			if (!transfer || (!transfer.types.includes("Files") && !transfer.types.includes("text/uri-list"))) return;
+			event.preventDefault();
+			event.stopPropagation();
+			const style = pathStyleRef.current;
+			if (!style) {
+				pushNoticeRef.current("warning", tRef.current("terminalDropNotReady"));
+				return;
+			}
+			const files = Array.from(transfer.files);
+			let paths: string[] | null = null;
+			if (files.length > 0 && desktopAPI?.getPathForFile) {
+				const desktopPaths: string[] = [];
+				let complete = true;
+				for (const file of files) {
+					try {
+						const path = desktopAPI.getPathForFile(file);
+						if (!path) { complete = false; break; }
+						desktopPaths.push(path);
+					} catch {
+						complete = false;
+						break;
+					}
+				}
+				if (complete) paths = desktopPaths;
+			}
+			if (paths === null) paths = parseTerminalUriList(transfer.getData("text/uri-list"), desktopAPI?.platform ?? navigator.platform);
+			if (!paths || paths.length === 0 || (files.length > 0 && paths.length !== files.length)) {
+				pushNoticeRef.current("warning", tRef.current("terminalDropUnavailable"));
+				return;
+			}
+			const data = formatTerminalPaths(paths, style);
+			if (data === null) {
+				pushNoticeRef.current("warning", tRef.current("terminalDropUnsafe"));
+				return;
+			}
+			send({ type: "terminal_input", terminalId, workspaceId, data });
+			term.focus();
+		};
+		container.addEventListener("dragover", onDragOver, true);
+		container.addEventListener("drop", onDrop, true);
+
 		// Hold fit/resize until replayed scrollback is written at the PTY's original
 		// grid size, so wide lines from the previous layout never wrap prematurely.
 		let awaitingReplay = !needsShell.current;
@@ -245,6 +309,8 @@ export function TermXterm({
 			onVisible.current = null;
 			onData.dispose();
 			container.removeEventListener("paste", onPaste, true);
+			container.removeEventListener("dragover", onDragOver, true);
+			container.removeEventListener("drop", onDrop, true);
 			window.removeEventListener(THEME_CHANGE_EVENT, onThemeChange);
 			attrObserver.disconnect();
 			ro?.disconnect();

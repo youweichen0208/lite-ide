@@ -6,21 +6,24 @@
  *  - Review toggle, Settings modal, dynamic breakpoints, zero horizontal overflow, zero page errors. */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 import { workspaceFixture } from "./lib/workbench-navigation.mjs";
 
-const root = mkdtempSync(join(tmpdir(), "pi-ide-snowy-"));
+const root = mkdtempSync(join(process.platform === "win32" ? tmpdir() : "/tmp", "s-"));
 const cwd = join(root, "demo");
 const outsideCwd = join(root, "outside-project");
 mkdirSync(join(cwd, "src"), { recursive: true });
 mkdirSync(outsideCwd, { recursive: true });
 writeFileSync(join(outsideCwd, "leaked.txt"), "must not appear in workspace\n");
 writeFileSync(join(cwd, "README.md"), "# IDE Layout\n\nInline markdown tab.\n");
+const dropPath = join(cwd, "drop target's.md");
+writeFileSync(dropPath, "# Terminal drop target\n");
 writeFileSync(join(cwd, "src/index.ts"), "export const greeting = 'hello';\n");
 writeFileSync(join(cwd, "src/utils.ts"), [
 	"/**",
@@ -58,6 +61,18 @@ try {
 	page.setDefaultTimeout(15_000);
 	const errors = [];
 	page.on("pageerror", err => errors.push(err.message));
+	const terminalRequests = [];
+	const terminalLists = [];
+	page.on("websocket", socket => {
+		socket.on("framesent", ({ payload }) => {
+			const msg = JSON.parse(String(payload));
+			if (msg.type === "terminal_create" || msg.type === "terminal_kill" || msg.type === "terminal_resize") terminalRequests.push(msg);
+		});
+		socket.on("framereceived", ({ payload }) => {
+			const msg = JSON.parse(String(payload));
+			if (msg.type === "terminal_list") terminalLists.push(msg);
+		});
+	});
 
 	await page.goto(`http://127.0.0.1:${server.port}`);
 	await page.locator(".conn-dot.ok").first().waitFor({ state: "attached" });
@@ -125,6 +140,11 @@ try {
 	await page.locator(".snowy-terminal-pane .snowy-terminal-scene canvas").first().waitFor();
 	await page.locator(".snowy-terminal-pane .winc-terminal-header .winc-term-tab.is-active").waitFor();
 	await page.locator('.snowy-terminal-pane[data-running="true"]').waitFor();
+	const workspaceTerminalRoot = await page.locator(".winc-term-tab.is-active").getAttribute("title");
+	assert(workspaceTerminalRoot);
+	assert.notEqual(realpathSync(workspaceTerminalRoot), realpathSync(cwd), "terminal starts at the Workspace root, not inside the project");
+	assert.deepEqual(readdirSync(workspaceTerminalRoot), ["AGENTS.md", "demo"], "Workspace root contains AGENTS.md and only its project links");
+	assert.equal(realpathSync(join(workspaceTerminalRoot, "demo")), realpathSync(cwd));
 	await page.locator(".snowy-terminal-pane .xterm-screen").waitFor();
 	const termBox = await page.locator(".ide-terminal-column").boundingBox();
 	assert(termBox.width >= 400, `Default right terminal width should be >=400px, got ${termBox.width}`);
@@ -139,17 +159,67 @@ try {
 	assert(Math.abs(explorerCard.y - editorCard.y) <= 1 && Math.abs(editorCard.y - terminalCard.y) <= 1,
 		`All three floating cards must align flush at top (left=${explorerCard.y}, editor=${editorCard.y}, term=${terminalCard.y})`);
 
+	const terminalResizer = page.locator(".ide-terminal-resizer");
+	await terminalResizer.focus();
+	await page.keyboard.press("Home");
+	for (let i = 0; i < 19; i++) await page.keyboard.press("ArrowLeft");
+	for (let i = 0; i < 100 && !terminalRequests.some(msg => msg.type === "terminal_resize" && msg.cols >= 80); i++) {
+		await page.waitForTimeout(20);
+	}
+	assert(terminalRequests.some(msg => msg.type === "terminal_resize" && msg.cols >= 80), "terminal must be wide enough for an exact DROP_OK line");
+	for (let i = 0; i < 100 && !terminalLists.some(msg => msg.terminals.length > 0 && msg.terminals.every(item => item.pathStyle)); i++) {
+		await page.waitForTimeout(20);
+	}
+	assert(terminalLists.some(msg => msg.terminals.length > 0 && msg.terminals.every(item => item.pathStyle)),
+		"terminal_list must expose the selected shell's pathStyle before a drop");
+	const dropOutput = `DROP_OK:${dropPath}`;
+	await page.locator(".snowy-terminal-pane .xterm-helper-textarea").focus();
+	await page.keyboard.type("node -p \"'DROP_OK:' + process.argv[1]\" ");
+	await page.locator(".snowy-terminal-pane .term-xterm").evaluate((host, uri) => {
+		const dataTransfer = new DataTransfer();
+		dataTransfer.setData("text/uri-list", uri);
+		host.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer }));
+		host.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
+	}, pathToFileURL(dropPath).href);
+	await page.waitForTimeout(200);
+	let terminalLines = await page.locator(".snowy-terminal-pane .term-xterm").evaluate(host => host.__xtermLines?.() ?? []);
+	assert(!terminalLines.includes(dropOutput), "drop must not execute the command before manual Enter");
+	await page.keyboard.press("Enter");
+	await page.waitForFunction(expected => document.querySelector(".snowy-terminal-pane .term-xterm")?.__xtermLines?.().includes(expected), dropOutput);
+
+	const browserOnlyName = "browser-only drop.txt";
+	await page.locator(".snowy-terminal-pane .term-xterm").evaluate((host, name) => {
+		const dataTransfer = new DataTransfer();
+		dataTransfer.items.add(new File(["not uploaded"], name, { type: "text/plain" }));
+		host.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }));
+	}, browserOnlyName);
+	const unavailableNotice = page.locator(".notices .notice").filter({
+		hasText: /The full local file path is unavailable|无法获取本地文件的完整路径/,
+	});
+	await unavailableNotice.waitFor();
+	terminalLines = await page.locator(".snowy-terminal-pane .term-xterm").evaluate(host => host.__xtermLines?.() ?? []);
+	assert(!terminalLines.some(line => line.includes(browserOnlyName)), "a browser-only File must not insert its filename as a path");
+	await unavailableNotice.locator(".notice-close").click();
+	await unavailableNotice.waitFor({ state: "detached" });
+	const resizeBox = await terminalResizer.boundingBox();
+	const resizeX = resizeBox.x + resizeBox.width / 2, resizeY = resizeBox.y + resizeBox.height / 2;
+	await page.mouse.move(resizeX, resizeY);
+	await page.mouse.down();
+	await page.mouse.move(resizeX + 320, resizeY, { steps: 5 });
+	await page.mouse.up();
+	await page.waitForFunction(() => document.querySelector(".ide-terminal-resizer")?.getAttribute("aria-valuenow") === "440");
+
 	// Send real shell command (including DECRQM CSI ? 2026 $ p used by omp/Claude/Neovim TUIs)
 	// to verify xterm's production bundle never crashes with `ReferenceError: i is not defined`.
 	await page.locator(".snowy-terminal-pane .xterm-helper-textarea").focus();
-	await page.keyboard.type("printf '\\033[?2026$p\\033[?2048$pDECRQM_OK\\n'; echo SNOWY_PTY_ALIVE");
+	await page.keyboard.type("ls -1; cd demo; printf '\\033[?2026$p\\033[?2048$pDECRQM_OK\\n'; echo SNOWY_PTY_ALIVE");
 	await page.keyboard.press("Enter");
 	await page.waitForFunction(() => {
 		const host = document.querySelector(".snowy-terminal-pane .term-xterm");
 		const lines = host?.__xtermLines?.();
-		if (lines) return lines.some((l) => l.includes("DECRQM_OK")) && lines.some((l) => l.includes("SNOWY_PTY_ALIVE"));
+		if (lines) return lines.some((l) => l.trim() === "demo") && lines.some((l) => l.includes("DECRQM_OK")) && lines.some((l) => l.includes("SNOWY_PTY_ALIVE"));
 		const text = document.querySelector(".snowy-terminal-pane .xterm-rows")?.textContent ?? "";
-		return text.includes("DECRQM_OK") && text.includes("SNOWY_PTY_ALIVE");
+		return text.includes("demo") && text.includes("DECRQM_OK") && text.includes("SNOWY_PTY_ALIVE");
 	});
 	const firstRowText = await page.locator(".snowy-terminal-pane .term-xterm").evaluate((host) => {
 		const lines = host.__xtermLines?.();
@@ -158,17 +228,26 @@ try {
 	});
 	assert.notEqual(firstRowText, "%", "Fresh zsh terminal must not strand an inverted PROMPT_SP `%` on line 1");
 
-	// Spawn a second terminal tab via `+` and close it cleanly
-	await page.locator(".winc-term-add-btn").click();
+	// Keep two tabs after closing a third: reopening must neither resurrect the closed PTY nor double the survivors.
+	for (const count of [2, 3]) {
+		const createsBefore = terminalRequests.filter(msg => msg.type === "terminal_create").length;
+		await page.locator(".winc-term-add-btn").click();
+		await page.waitForFunction(count => document.querySelectorAll(".winc-term-tab").length === count, count);
+		for (let i = 0; i < 50 && terminalRequests.filter(msg => msg.type === "terminal_create").length <= createsBefore; i++) await page.waitForTimeout(20);
+		assert.equal(terminalRequests.filter(msg => msg.type === "terminal_create").length, createsBefore + 1);
+	}
+	const terminalIdsBeforeClose = new Set(terminalRequests.filter(msg => msg.type === "terminal_create").map(msg => msg.terminalId));
+	await page.locator(".winc-term-tab").nth(2).locator(".winc-tab-close").click();
 	await page.waitForFunction(() => document.querySelectorAll(".winc-term-tab").length === 2);
-	await page.locator(".winc-term-tab").nth(1).locator(".winc-tab-close").click();
-	await page.waitForFunction(() => document.querySelectorAll(".winc-term-tab").length === 1);
+	assert.equal(terminalRequests.filter(msg => msg.type === "terminal_kill").length, 1, "closing a tab kills exactly one server PTY");
 
 	// Collapse terminal from right-card header button and restore from bottom status bar
 	await page.locator(".winc-terminal-collapse-btn").click();
 	assert.equal(await page.locator(".snowy-terminal-pane").count(), 0);
 	await page.locator(".footer-terminal-btn").click();
 	await page.locator('.snowy-terminal-pane[data-running="true"]').waitFor();
+	assert.equal(await page.locator(".winc-term-tab").count(), 2, "reopening the panel keeps exactly the two surviving terminals");
+	assert.deepEqual(new Set(terminalRequests.filter(msg => msg.type === "terminal_create").map(msg => msg.terminalId)), terminalIdsBeforeClose, JSON.stringify(terminalRequests));
 	await page.locator(".code-workspace-empty .code-empty-search").waitFor();
 	await page.locator(".code-workspace-empty .code-empty-shortcuts").waitFor();
 	if (process.env.PI_IDE_SHOT_DIR) {
@@ -241,6 +320,51 @@ try {
 	}
 	await page.locator(".git-history-dock").getByRole("button", { name: "关闭" }).click();
 	await page.locator(".git-history-dock").waitFor({ state: "detached" });
+
+	// 5b-search. Inline workspace content search: grouped matches, collapse, scope, keyboard and match navigation.
+	await page.locator(".winc-left-header .topbar-search-btn").click();
+	await page.locator(".side-search").waitFor();
+	assert.equal(await page.locator(".cs-modal").count(), 0, "Sidebar search must not open the quick-open modal");
+	assert.equal(await page.locator(".panel-files").count(), 0, "Search replaces the file tree inline");
+	await page.locator(".side-search-query input").fill("value");
+	await page.locator(".side-search-file", { hasText: "utils.ts" }).waitFor();
+	await page.locator(".side-search-summary", { hasText: "2 处匹配 · 1 个文件" }).waitFor();
+	assert.equal(await page.locator(".side-search-file em").innerText(), "2");
+	assert.equal(await page.locator(".side-search-match").count(), 2);
+	assert.equal(await page.locator(".side-search-match mark").first().innerText(), "value");
+	await page.locator(".side-search-file").click();
+	assert.equal(await page.locator(".side-search-match").count(), 0, "File header collapses all its matches");
+	await page.locator(".side-search-file").click();
+	assert.equal(await page.locator(".side-search-match").count(), 2);
+	await page.locator('.side-search-toggle[aria-label="范围"]').click();
+	await page.locator(".side-search-include").fill("*.py");
+	await page.locator(".side-search-empty", { hasText: "没有找到匹配结果" }).waitFor();
+	await page.locator(".side-search-include").fill("*.ts");
+	await page.locator(".side-search-file", { hasText: "utils.ts" }).waitFor();
+	await page.locator(".side-search-query input").focus();
+	await page.keyboard.press("ArrowDown");
+	assert.equal(await page.locator(".side-search-match").nth(1).getAttribute("aria-selected"), "true");
+	await page.keyboard.press("Enter");
+	await page.locator(".ide-topbar .fp-file-name", { hasText: "utils.ts" }).waitFor();
+	await page.locator('.code-workspace .cm-line[data-line="7"].from-tool').waitFor();
+	assert.equal(await page.locator(".side-search").count(), 1, "Opening a match keeps the search panel and results intact");
+	await page.locator(".side-search-query input").focus();
+	await page.keyboard.press("Escape");
+	await page.locator(".side-search").waitFor({ state: "detached" });
+	await page.locator(".panel-files").waitFor();
+	if (process.env.PI_IDE_SHOT_DIR) {
+		await page.locator(".winc-left-header .topbar-search-btn").click();
+		await page.locator(".side-search-query input").fill("value");
+		await page.locator(".side-search-file", { hasText: "utils.ts" }).waitFor();
+		await page.screenshot({ path: join(process.env.PI_IDE_SHOT_DIR, "inline-search-1440-light.png") });
+		await page.evaluate(() => { document.documentElement.dataset.appearance = "dark"; });
+		await page.waitForTimeout(150);
+		await page.screenshot({ path: join(process.env.PI_IDE_SHOT_DIR, "inline-search-1440-dark.png") });
+		await page.evaluate(() => { document.documentElement.dataset.appearance = "light"; });
+		await page.locator(".side-search-query input").focus();
+		await page.keyboard.press("Escape");
+		await page.locator(".side-search").waitFor({ state: "detached" });
+	}
 
 	// 5c. winc multi-tab strip, Back/Forward arrows, Recent Files in Cmd+P, Python semantic highlighting
 	await page.locator('.panel-files [data-tree-node="src/user.py"]').click();
@@ -335,6 +459,83 @@ try {
 	await page.evaluate(() => {
 		document.documentElement.classList.remove("lite-desktop", "lite-desktop-darwin");
 	});
+
+	// 9. Fresh launch with zero workspaces, then create, add, share, and remove explicit project memberships.
+	let emptyServer;
+	try {
+		const emptyDataDir = join(root, "empty-data");
+		mkdirSync(emptyDataDir, { recursive: true });
+		emptyServer = await startIsolatedHarness({
+			env: { LITE_IDE_DATA_DIR: emptyDataDir, LITE_IDE_CWD: outsideCwd },
+		});
+		const emptyPage = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+		emptyPage.setDefaultTimeout(15_000);
+		emptyPage.on("pageerror", err => errors.push(err.message));
+		await emptyPage.goto(`http://127.0.0.1:${emptyServer.port}`);
+		await emptyPage.locator(".conn-dot.ok").first().waitFor({ state: "attached" });
+		await emptyPage.locator(".winc-empty-state .workspace-start-create").waitFor();
+		assert.equal(await emptyPage.locator(".panel-files .tree-root").count(), 0, "Zero-workspace launch must not render a fallback default directory");
+		assert.equal(await emptyPage.locator(".winc-tree-toolbar-host").count(), 0, "Zero-workspace launch must hide file-tree toolbar icons");
+		if (process.env.PI_IDE_SHOT_DIR) {
+			mkdirSync(process.env.PI_IDE_SHOT_DIR, { recursive: true });
+			await emptyPage.screenshot({ path: join(process.env.PI_IDE_SHOT_DIR, "empty-workspace-1440-light.png") });
+			await emptyPage.evaluate(() => { document.documentElement.dataset.appearance = "dark"; });
+			await emptyPage.waitForTimeout(150);
+			await emptyPage.screenshot({ path: join(process.env.PI_IDE_SHOT_DIR, "empty-workspace-1440-dark.png") });
+			await emptyPage.evaluate(() => { document.documentElement.dataset.appearance = "light"; });
+		}
+		const workspaceSelected = (name) => emptyPage.locator(".compact-workspace-trigger").getByText(name, { exact: true }).waitFor();
+		const expectRoots = async (expected) => {
+			await emptyPage.waitForFunction((paths) => {
+				const titles = Array.from(document.querySelectorAll(".panel-files .tree-root"), (root) => root.getAttribute("title"));
+				return titles.length === paths.length && titles.every((title, index) => title === paths[index]);
+			}, expected);
+			assert.deepEqual(await emptyPage.locator(".panel-files .tree-root").evaluateAll((roots) => roots.map((root) => root.getAttribute("title"))), expected);
+		};
+		const switcher = emptyPage.locator(".compact-workspace-trigger");
+		const picker = emptyPage.locator(".workspace-picker");
+
+		// Creation starts empty and never implicitly restores the requester's current project.
+		await emptyPage.locator(".winc-empty-state .workspace-start-create").click();
+		const wsDialog = emptyPage.locator(".workspace-name-dialog");
+		await wsDialog.waitFor();
+		await wsDialog.locator("input").fill("My App");
+		await wsDialog.locator('button:not([type="button"])').click();
+		await workspaceSelected("My App");
+		await expectRoots([]);
+		await emptyPage.locator(".winc-empty-state .workspace-start-create").click();
+		const folderPicker = emptyPage.locator(".fpk-modal");
+		await folderPicker.waitFor();
+		await folderPicker.locator(".fpk-modal-foot input").fill(outsideCwd);
+		await folderPicker.locator(".fpk-open-btn").click();
+		await folderPicker.waitFor({ state: "detached" });
+		await emptyPage.locator(`.panel-files .tree-root.active[title="${outsideCwd}"]`).waitFor();
+		await expectRoots([outsideCwd]);
+		if (process.env.PI_IDE_SHOT_DIR) {
+			await emptyPage.screenshot({ path: join(process.env.PI_IDE_SHOT_DIR, "empty-project-1440-light.png") });
+		}
+
+		// Recreating a deleted same-named group stays empty after reopening the persisted catalog.
+		await switcher.click();
+		await picker.locator(".workspace-list-row").hover();
+		await picker.locator(".workspace-list-row .lp-menu-trigger").click();
+		emptyPage.once("dialog", dialog => dialog.accept());
+		await emptyPage.getByRole("menuitem", { name: "删除分组", exact: true }).click();
+		await emptyPage.locator(".winc-empty-state .workspace-start-create").click();
+		await wsDialog.waitFor();
+		await wsDialog.locator("input").fill("My App");
+		await wsDialog.locator('button:not([type="button"])').click();
+		await workspaceSelected("My App");
+		await expectRoots([]);
+		await emptyPage.reload();
+		await emptyPage.locator(".conn-dot.ok").first().waitFor({ state: "attached" });
+		await workspaceSelected("My App");
+		await expectRoots([]);
+		assert.equal(readFileSync(join(outsideCwd, "leaked.txt"), "utf8"), "must not appear in workspace\n");
+		await emptyPage.close();
+	} finally {
+		await emptyServer?.stop();
+	}
 
 	assert.deepEqual(errors, [], `Unexpected page errors: ${errors.join("; ")}`);
 	console.log("PASS pure IDE workbench: IDEA file tree, 56px rail, inline Markdown, CodeMirror 6, Snowy Terminal PTY, Review, Settings, responsive layout");

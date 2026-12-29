@@ -61,16 +61,17 @@ export class TerminalRegistry {
 	constructor(private readonly emitFor: (key: ProjectRootKey) => (msg: ServerMessage) => void) {}
 
 	/** The workspace's manager, created on first use. */
-	ensure(key: ProjectRootKey): TerminalManager {
+	ensure(key: ProjectRootKey, allowedRoots?: string[]): TerminalManager {
 		const existing = this.slots.get(key);
 		if (existing) {
 			existing.lastUsedAt = Date.now();
+			if (allowedRoots) existing.manager.setAllowedRoots(allowedRoots);
 			return existing.manager;
 		}
 		const manager = new TerminalManager(this.emitFor(key), key, {
 			live: () => this.liveCount(),
 			max: MAX_LIVE_TERMINALS_TOTAL,
-		});
+		}, allowedRoots);
 		this.slots.set(key, { manager, lastUsedAt: Date.now() });
 		return manager;
 	}

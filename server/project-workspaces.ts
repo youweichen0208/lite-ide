@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync, renameSync, statSync, unwatchFile, watchFile } from "node:fs";
-import { isAbsolute, resolve } from "node:path";
-import type { ProjectWorkspaceAction, ProjectWorkspaceCatalog } from "./protocol.js";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import type { ProjectWorkspace, ProjectWorkspaceAction, ProjectWorkspaceCatalog } from "./protocol.js";
 import { writeFileAtomic } from "./private-file.js";
+import { WorkspaceRootStore } from "./workspace-roots.js";
 
 /** UI-only catalog. No session or filesystem deletion belongs to this module.
  * The file may be shared by the desktop app and the CLI server, so every read
@@ -10,8 +11,11 @@ import { writeFileAtomic } from "./private-file.js";
 export class ProjectWorkspaceStore {
 	private catalog: ProjectWorkspaceCatalog | undefined;
 	private stamp = "";
+	private readonly roots: WorkspaceRootStore;
 
-	constructor(private readonly file: string) {}
+	constructor(private readonly file: string) {
+		this.roots = new WorkspaceRootStore(join(dirname(file), "workspace-roots"));
+	}
 
 	read(): ProjectWorkspaceCatalog {
 		const stamp = fileStamp(this.file);
@@ -20,6 +24,10 @@ export class ProjectWorkspaceStore {
 			this.stamp = stamp;
 		}
 		return structuredClone(this.catalog);
+	}
+
+	prepareRoots(catalog: ProjectWorkspaceCatalog): ProjectWorkspaceCatalog {
+		return { ...catalog, workspaces: catalog.workspaces.map(group => this.roots.prepare(group)) };
 	}
 
 	/** Calls back when another process changes the file; returns the unsubscribe function. */
@@ -55,11 +63,15 @@ export class ProjectWorkspaceStore {
 		renameSync(legacyFile, `${legacyFile}.merged`);
 	}
 
-	apply(revision: number, action: ProjectWorkspaceAction): { catalog: ProjectWorkspaceCatalog; workspaceId: string } {
+	apply(
+		revision: number,
+		action: ProjectWorkspaceAction,
+	): { catalog: ProjectWorkspaceCatalog; workspaceId: string } {
 		const next = this.read();
 		if (revision !== next.revision) throw new Error("Workspace changed in another window. Refresh and retry.");
 		if (!action || typeof action !== "object") throw new Error("Invalid workspace action");
 		let workspaceId: string;
+		let deleted: ProjectWorkspace | undefined;
 		if (action.kind === "create") {
 			if (next.workspaces.length >= 100) throw new Error("Workspace limit reached (100)");
 			const name = checkedName(action.name);
@@ -77,11 +89,9 @@ export class ProjectWorkspaceStore {
 					group.name = name;
 					break;
 				}
-				case "delete": next.workspaces = next.workspaces.filter((entry) => entry.id !== group.id); break;
+				case "delete": deleted = group; next.workspaces = next.workspaces.filter((entry) => entry.id !== group.id); break;
 				case "add": {
-					if (typeof action.path !== "string" || !isAbsolute(action.path)) throw new Error("Project path must be absolute");
-					const path = resolve(action.path);
-					if (!statSync(path).isDirectory()) throw new Error("Project path must be a directory");
+					const path = checkedProjectPath(action.path);
 					if (!group.paths.includes(path)) {
 						if (group.paths.length >= 1000) throw new Error("Project limit reached (1000 per workspace)");
 						group.paths.push(path);
@@ -106,11 +116,13 @@ export class ProjectWorkspaceStore {
 			}
 		}
 		this.write(next);
+		if (deleted) this.roots.remove(deleted);
 		return { catalog: structuredClone(next), workspaceId };
 	}
 
 	private write(next: ProjectWorkspaceCatalog): void {
 		next.revision++;
+		next.workspaces = next.workspaces.map(group => this.roots.prepare(group));
 		writeFileAtomic(this.file, JSON.stringify(next, null, "\t") + "\n");
 		this.catalog = next;
 		this.stamp = fileStamp(this.file);
@@ -147,6 +159,13 @@ function checkedName(value: unknown): string {
 	return name;
 }
 
+function checkedProjectPath(value: unknown): string {
+	if (typeof value !== "string" || !isAbsolute(value)) throw new Error("Project path must be absolute");
+	const path = resolve(value);
+	if (!statSync(path).isDirectory()) throw new Error("Project path must be a directory");
+	return path;
+}
+
 function checkDuplicate(catalog: ProjectWorkspaceCatalog, name: string, exceptId?: string): void {
 	if (catalog.workspaces.some((group) => group.id !== exceptId && group.name.toLowerCase() === name.toLowerCase())) {
 		throw new Error("Workspace name already exists");
@@ -160,7 +179,7 @@ function validCatalog(value: unknown): value is ProjectWorkspaceCatalog {
 	const ids = new Set<string>();
 	const names = new Set<string>();
 	return data.workspaces.every((group) => {
-		if (!group || typeof group.id !== "string" || !group.id || ids.has(group.id)) return false;
+		if (!group || typeof group.id !== "string" || !group.id || ids.has(group.id) || (group.root !== undefined && (typeof group.root !== "string" || !isAbsolute(group.root)))) return false;
 		try { if (checkedName(group.name) !== group.name || names.has(group.name.toLowerCase())) return false; } catch { return false; }
 		ids.add(group.id); names.add(group.name.toLowerCase());
 		if (group.projectNames !== undefined) {

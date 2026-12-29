@@ -15,6 +15,7 @@ export interface DesktopWindowState {
 
 export interface DesktopAPI {
 	platform: string;
+	getPathForFile?: (file: File) => string;
 	onBeforeClose?: (callback: () => Promise<boolean>) => () => void;
 	clientId?: string;
 	appUpdate?: (action: "read" | "check" | "update" | "install") => Promise<AppUpdateState>;

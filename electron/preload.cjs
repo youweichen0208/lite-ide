@@ -2,10 +2,11 @@
  * Sandboxed Electron preload: only fixed window operations cross the bridge.
  * Sandboxed preloads use CommonJS; ESM imports are not available here.
  */
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 contextBridge.exposeInMainWorld("electronAPI", {
 	platform: process.platform,
+	getPathForFile: file => webUtils.getPathForFile(file),
 	onBeforeClose: callback => {
 		const listener = async (_event, id) => {
 			let allow = false;

@@ -117,6 +117,8 @@ export interface ProjectWorkspace {
 	id: string;
 	name: string;
 	paths: string[];
+	/** Real app-managed directory containing links to member projects. */
+	root?: string;
 	projectNames?: Record<string, string>;
 }
 
@@ -174,8 +176,11 @@ export interface CommandDef {
 	cwd?: string;
 }
 
+export type TerminalPathStyle = "posix" | "powershell" | "cmd";
+
 export interface TerminalInfo {
 	id: string;
+	pathStyle: TerminalPathStyle;
 	cwd: string;
 	title: string;
 	cols: number;
@@ -188,13 +193,14 @@ export interface TerminalInfo {
 export interface UiState {
 	cwd: string;
 	workspaceId: string | null;
+	workspaceRoot: string | null;
 	rev: number;
 }
 
 export type ClientMessage =
 	| { type: "hello"; clientId?: string; protocolVersion?: number }
 	| { type: "ping" }
-	| { type: "set_cwd"; path: string; requestId?: string; source?: "ui" }
+	| { type: "set_cwd"; path: string; requestId?: string; source?: "ui"; workspaceRoot?: string }
 	| { type: "list_projects" }
 	| { type: "remove_project"; path: string }
 	| { type: "list_project_workspaces" }

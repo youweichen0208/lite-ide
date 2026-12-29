@@ -88,7 +88,7 @@ try {
 	const html = await (await fetch(base)).text();
 	assert.match(html, /<title>Lite IDE<\/title>/);
 
-	// Verify WS v97 handshake + PTY terminal creation
+	// Verify WS v98 handshake + PTY terminal creation
 	ws = new WebSocket(`ws://127.0.0.1:${server.port}/ws`, { origin: base });
 	await new Promise((res, rej) => { ws.once("open", res); ws.once("error", rej); });
 	const waitFor = (pred, timeout = 15000) => new Promise((res, rej) => {

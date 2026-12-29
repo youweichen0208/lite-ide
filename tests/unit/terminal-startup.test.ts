@@ -37,6 +37,7 @@ afterEach(() => {
 it("holds initial Git Bash input through split ConPTY controls, then writes it exactly once", () => {
 	const pty = shell();
 	manager.create("term", cwd, 80, 24, cwd);
+	expect(manager.list().find(item => item.id === "term")?.pathStyle).toBe("posix");
 	manager.input("term", "node pty-");
 	pty.data("\x1b[2J\x1b[H\x1b]0;Git");
 	manager.input("term", "probe.cjs manual\r");
@@ -81,6 +82,12 @@ it("bounds early input, supports a silent prompt and does not delay other shells
 	vi.stubEnv("LITE_IDE_SHELL", "C:\\Windows\\System32\\cmd.exe");
 	const cmd = shell();
 	manager.create("cmd", cwd, 80, 24, cwd);
+	expect(manager.list().find(item => item.id === "cmd")?.pathStyle).toBe("cmd");
 	manager.input("cmd", "echo ready\r");
 	expect(cmd.write.mock.calls).toEqual([["echo ready\r"]]);
+	vi.stubEnv("LITE_IDE_SHELL", "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\pwsh.exe");
+	const powershell = shell();
+	manager.create("powershell", cwd, 80, 24, cwd);
+	expect(manager.list().find(item => item.id === "powershell")?.pathStyle).toBe("powershell");
+	expect(powershell.write).not.toHaveBeenCalled();
 });

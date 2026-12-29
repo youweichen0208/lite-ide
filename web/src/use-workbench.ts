@@ -15,6 +15,7 @@ import type {
 	ProjectWorkspaceCatalog,
 	ServerMessage,
 	TerminalInfo,
+	TerminalPathStyle,
 	UiState,
 } from "./types";
 
@@ -22,8 +23,11 @@ export const SEARCH_CONTENT_EVENT = "pi:search-content";
 export type ConnStatus = "connecting" | "open" | "closed";
 export type { Notice } from "./notices";
 export { getClientId };
+export type PushNotice = (level: Notice["level"], text: string) => void;
 
-export interface TerminalMeta extends TerminalInfo {
+export interface TerminalMeta extends Omit<TerminalInfo, "pathStyle"> {
+	/** Filled by terminal_list after the server selects the actual shell. */
+	pathStyle?: TerminalPathStyle;
 	createShell?: boolean;
 	workspaceId: string;
 }
@@ -323,7 +327,7 @@ export function useWorkbench() {
 		dispatch({ kind: "notice_dismiss", id });
 	}, []);
 
-	const pushNotice = useCallback((level: "info" | "warning" | "error", text: string) => {
+	const pushNotice: PushNotice = useCallback((level, text) => {
 		dispatch({ kind: "notice_push", level, text });
 	}, []);
 

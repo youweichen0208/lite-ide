@@ -17,7 +17,7 @@
 import { chmodSync, existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { homedir } from "node:os";
+import { homedir, userInfo } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 // MUST run before node-pty is required: rewrites the installed node-pty copies
 // so their worker/agent handlers tolerate Node `--watch`'s IPC traffic (see the
@@ -25,7 +25,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import "./patch-node-pty.js";
 import { spawn, type IPty } from "node-pty";
 
-import type { CommandDef, ServerMessage, TerminalInfo } from "./protocol.js";
+import type { CommandDef, ServerMessage, TerminalInfo, TerminalPathStyle } from "./protocol.js";
 
 // ---------------------------------------------------------------------------
 // .pi/commands.json
@@ -140,6 +140,7 @@ export async function saveCommandsFile(
 interface TermEntry {
 	id: string;
 	pty: IPty;
+	pathStyle: TerminalPathStyle;
 	title: string;
 	cwd: string;
 	cols: number;
@@ -211,6 +212,13 @@ function bashArgs(shell: string): string[] {
  * Resolved per terminal spawn (not at module load) so a busybox download that
  * finishes after startup is picked up by the next terminal.
  */
+function terminalPathStyle(shell: string): TerminalPathStyle {
+	const name = shell.split(/[\\/]/).pop()?.replace(/\.exe$/i, "").toLowerCase();
+	if (name === "cmd") return "cmd";
+	if (name === "powershell" || name === "pwsh") return "powershell";
+	return "posix";
+}
+
 function resolveShell(): { shell: string; args: string[] } {
 	if (isWindows) {
 		const explicit = process.env.LITE_IDE_SHELL;
@@ -229,7 +237,10 @@ function resolveShell(): { shell: string; args: string[] } {
 		if (existsSync(busybox)) return { shell: busybox, args: ["-i"] };
 		return { shell: process.env.COMSPEC || "powershell.exe", args: [] };
 	}
-	const shell = process.env.SHELL || "bash";
+	let shell = process.env.SHELL;
+	if (!shell) {
+		try { shell = userInfo().shell || "bash"; } catch { shell = "bash"; }
+	}
 	// Disable zsh's PROMPT_SP partial-line probe (`%` + COLUMNS-1 spaces), which
 	// wraps onto line 1 whenever a web IDE terminal resizes or replays scrollback.
 	if (/(?:^|[\\/])zsh$/i.test(shell)) return { shell, args: ["-i", "+o", "prompt_sp"] };
@@ -460,6 +471,7 @@ export class TerminalManager {
 	private history = new Map<string, TermEntry>();
 	private seq = 0;
 	private tccHintShown = false;
+	private allowedRoots = new Set<string>();
 
 	constructor(
 		private emit: (msg: ServerMessage) => void,
@@ -468,7 +480,16 @@ export class TerminalManager {
 		 *  this one, so a new workspace cannot push the total past `max`; at the
 		 *  cap we REFUSE the spawn instead of evicting someone else's shell. */
 		private readonly quota?: { live: () => number; max: number },
-	) {}
+		allowedRoots: string[] = [workspaceRoot],
+	) {
+		this.setAllowedRoots(allowedRoots);
+	}
+
+	setAllowedRoots(roots: string[]): void {
+		this.allowedRoots = new Set(roots.flatMap(root => {
+			try { return [realpathSync.native(resolve(root))]; } catch { return []; }
+		}));
+	}
 
 	/** Live PTYs (exited history entries do not count). */
 	liveCount(): number {
@@ -621,8 +642,10 @@ export class TerminalManager {
 		repairSpawnHelperPermissions();
 		let pty: IPty;
 		let waitForBash: boolean;
+		let pathStyle: TerminalPathStyle;
 		try {
 			const { shell, args } = forceBash ? resolveBashShell() : resolveShell();
+			pathStyle = terminalPathStyle(shell);
 			waitForBash = isWindows && args.includes("-i");
 			pty = spawn(shell, args, {
 				name: "xterm-256color",
@@ -644,6 +667,7 @@ export class TerminalManager {
 		const entry: TermEntry = {
 			id,
 			pty,
+			pathStyle,
 			title,
 			cwd: abs,
 			cols: Math.max(2, Math.floor(cols) || 80),
@@ -759,12 +783,10 @@ export class TerminalManager {
 
 	private safeCwd(raw: string): string | null {
 		try {
-			// Match projectRootKey's native paths, including Windows 8.3 aliases.
-			const root = realpathSync.native(resolve(this.workspaceRoot));
-			const candidate = realpathSync.native(isAbsolute(raw) ? resolve(raw) : resolve(root, raw));
-			const rel = relative(root, candidate);
-			if (rel === "" || (!rel.startsWith(".." + sep) && rel !== ".." && !isAbsolute(rel))) {
-				return candidate;
+			const candidate = realpathSync.native(isAbsolute(raw) ? resolve(raw) : resolve(this.workspaceRoot, raw));
+			for (const root of this.allowedRoots) {
+				const rel = relative(root, candidate);
+				if (rel === "" || (!rel.startsWith(".." + sep) && rel !== ".." && !isAbsolute(rel))) return candidate;
 			}
 		} catch {
 			// Missing directories and broken symlinks are rejected by the boundary.
@@ -775,6 +797,7 @@ export class TerminalManager {
 	private info(entry: TermEntry): TerminalInfo {
 		return {
 			id: entry.id,
+			pathStyle: entry.pathStyle,
 			title: entry.title,
 			cwd: entry.cwd,
 			cols: entry.cols,

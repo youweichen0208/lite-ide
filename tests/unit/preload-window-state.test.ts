@@ -5,8 +5,13 @@ import { expect, it, vi } from "vitest";
 it("ignores a stale initial window-state reply after its subscriber unsubscribes", async () => {
 	const pending: Array<(state: unknown) => void> = [];
 	const listeners = new Set<(...args: unknown[]) => void>();
-	let api: { onWindowState: (callback: (state: unknown) => void) => () => void };
+	let api: {
+		getPathForFile: (file: File) => string;
+		onWindowState: (callback: (state: unknown) => void) => () => void;
+	};
 	const contextBridge = { exposeInMainWorld: (_name: string, value: typeof api) => { api = value; } };
+	const getPathForFile = vi.fn(() => "/tmp/drop target.md");
+	const webUtils = { getPathForFile };
 	const ipcRenderer = {
 		on: (_channel: string, listener: (...args: unknown[]) => void) => { listeners.add(listener); },
 		removeListener: (_channel: string, listener: (...args: unknown[]) => void) => { listeners.delete(listener); },
@@ -14,9 +19,12 @@ it("ignores a stale initial window-state reply after its subscriber unsubscribes
 		send: () => {},
 	};
 	vm.runInNewContext(readFileSync(new URL("../../electron/preload.cjs", import.meta.url), "utf8"), {
-		require: (name: string) => { if (name !== "electron") throw Error(`Unexpected module: ${name}`); return { contextBridge, ipcRenderer }; },
+		require: (name: string) => { if (name !== "electron") throw Error(`Unexpected module: ${name}`); return { contextBridge, ipcRenderer, webUtils }; },
 		process: { platform: "darwin", argv: [], versions: {} },
 	});
+	const file = { name: "drop target.md" } as File;
+	expect(api!.getPathForFile(file)).toBe("/tmp/drop target.md");
+	expect(getPathForFile).toHaveBeenCalledWith(file);
 	const first = vi.fn(), second = vi.fn();
 	const unsubscribeFirst = api!.onWindowState(first);
 	unsubscribeFirst();

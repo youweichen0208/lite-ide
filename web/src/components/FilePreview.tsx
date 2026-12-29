@@ -32,7 +32,6 @@ import {
 	isLanguageApiAvailable,
 	isNavigableCodePath,
 	languageDefinition,
-	languageDocumentSymbols,
 	languageExternalDocument,
 	languageHover,
 	languageNotifyClose,
@@ -42,7 +41,6 @@ import {
 	subscribeLanguageApiAvailable,
 	type LanguageLocation,
 	type LanguageStatus,
-	type LanguageSymbol,
 	type OverlayDraft,
 } from "../language-client";
 import type { ReferencesState } from "./ReferencesPanel";
@@ -98,7 +96,6 @@ interface FilePreviewProps {
 	scmDirty?: number;
 	onOpenLocation?: (location: LanguageLocation, origin?: { line: number; col: number }) => void;
 	onShowReferences?: (state: ReferencesState) => void;
-	onOutlineChange?: (outline: { symbols: LanguageSymbol[]; loading: boolean; fileName?: string; visible: boolean }) => void;
 	revealRequest?: { key: string; line: number; col?: number; seq: number } | null;
 	/** Optional portal target in the Editor card header so file actions share one 38px row. */
 	headerHost?: HTMLElement | null;
@@ -124,6 +121,7 @@ interface DefPickerState {
 	locations: LanguageLocation[];
 	origin: { line: number; col: number };
 	anchor: { left: number; top: number; bottom: number };
+	symbolLabel: string;
 }
 
 function isSameNavLocation(
@@ -161,16 +159,139 @@ function compactLocationLabel(fullPath: string): { file: string; dir: string } {
 	return { file: normalized.slice(slash + 1), dir: normalized.slice(0, slash) };
 }
 
+function DefinitionPeekCode({
+	name,
+	text,
+	location,
+	loading = false,
+	error = "",
+	notice = "",
+}: {
+	name: string;
+	text: string;
+	location: LanguageLocation;
+	loading?: boolean;
+	error?: string;
+	notice?: string;
+}) {
+	const t = useT();
+	const editorRef = useRef<CodeFileEditorHandle>(null);
+	useEffect(() => {
+		if (loading || error) return;
+		const frame = requestAnimationFrame(() => editorRef.current?.revealLine(location.line, location.col, true));
+		return () => cancelAnimationFrame(frame);
+	}, [name, text, location.line, location.col, loading, error]);
+	return (
+		<div className="lsp-def-peek-code fp-embedded" data-code-theme="workspace">
+			{loading ? (
+				<div className="fp-empty" role="status">{t("loading")}</div>
+			) : error ? (
+				<div className="fp-empty" role="alert">{error}</div>
+			) : (
+				<>
+					{notice && <div className="fp-notice"><UiIcon name="warning" /> {notice}</div>}
+					<CodeFileEditor
+						ref={editorRef}
+						name={name}
+						value={text}
+						readOnly={true}
+						wrap={false}
+						onChange={() => {}}
+					/>
+				</>
+			)}
+		</div>
+	);
+}
+
+function WorkspaceDefinitionPeekCode({
+	cwd,
+	location,
+	send,
+	connected,
+}: {
+	cwd: string;
+	location: Extract<LanguageLocation, { kind: "workspace" }>;
+	send: (msg: ClientMessage) => boolean;
+	connected: boolean;
+}) {
+	const t = useT();
+	const file = useMemo<FileIdentity>(() => ({ cwd, path: location.path, name: location.name }), [cwd, location.path, location.name]);
+	const { loaded, loading, error } = useFileDocument(file, send, false, connected, false, null, null);
+	const readError = error ? error.message ?? t(error.kind === "offline" ? "fileOffline" : "fileSaveFailed") : "";
+	const previewError = readError || (loaded?.binary ? t("binaryFile") : "");
+	return (
+		<DefinitionPeekCode
+			name={location.name}
+			text={loaded?.text ?? ""}
+			location={location}
+			loading={loading || (!loaded && !previewError)}
+			error={previewError}
+			notice={loaded?.truncated && !loaded.binary ? t("previewTruncated") : ""}
+		/>
+	);
+}
+
+function ExternalDefinitionPeekCode({
+	cwd,
+	location,
+}: {
+	cwd: string;
+	location: Extract<LanguageLocation, { kind: "external" }>;
+}) {
+	const t = useT();
+	const [doc, setDoc] = useState<{ text: string; truncated: boolean } | null>(null);
+	const [loading, setLoading] = useState(true);
+	const [error, setError] = useState("");
+	useEffect(() => {
+		const controller = new AbortController();
+		setDoc(null);
+		setLoading(true);
+		setError("");
+		void languageExternalDocument(cwd, location.token, controller.signal).then(res => {
+			if (controller.signal.aborted) return;
+			setLoading(false);
+			if (!res.ok) {
+				setError(res.error || t("externalDocExpired"));
+				return;
+			}
+			setDoc({ text: res.text, truncated: res.truncated });
+		});
+		return () => controller.abort();
+	}, [cwd, location.token, t]);
+	return (
+		<DefinitionPeekCode
+			name={location.name}
+			text={doc?.text ?? ""}
+			location={location}
+			loading={loading}
+			error={error}
+			notice={doc?.truncated ? t("previewTruncated") : ""}
+		/>
+	);
+}
+
 function DefinitionPickerPopover({
 	picker,
+	file,
+	currentText,
+	currentTruncated,
+	send,
+	connected,
 	onPick,
 	onClose,
 }: {
 	picker: DefPickerState;
+	file: PreviewFile;
+	currentText: string;
+	currentTruncated: boolean;
+	send: (msg: ClientMessage) => boolean;
+	connected: boolean;
 	onPick: (loc: LanguageLocation) => void;
 	onClose: () => void;
 }) {
 	const t = useT();
+	const usages = picker.mode === "usages";
 	const [active, setActive] = useState(0);
 	const ref = useRef<HTMLDivElement>(null);
 	const listRef = useRef<HTMLDivElement>(null);
@@ -186,21 +307,24 @@ function DefinitionPickerPopover({
 		const row = listRef.current?.children[active] as HTMLElement | undefined;
 		row?.scrollIntoView({ block: "nearest" });
 	}, [active]);
-	const popupWidth = Math.min(540, window.innerWidth - 24);
-	const estHeight = Math.min(320, 62 + picker.locations.length * 29);
+	const popupWidth = Math.min(580, window.innerWidth - 24);
+	const estHeight = 302 + Math.min(128, 8 + picker.locations.length * 29);
 	const left = Math.max(12, Math.min(picker.anchor.left, window.innerWidth - popupWidth - 12));
 	const top = picker.anchor.bottom + estHeight + 12 > window.innerHeight
 		? Math.max(12, picker.anchor.top - estHeight - 6)
 		: picker.anchor.bottom + 6;
 	const activeLoc = picker.locations[active] ?? picker.locations[0];
 	const activeFullPath = activeLoc ? (activeLoc.kind === "workspace" ? activeLoc.path : activeLoc.displayPath) : "";
+	const sourcePath = file.external?.displayPath ?? file.path;
+	const activeIsCurrent = activeLoc ? isSameNavLocation(activeLoc, file, sourcePath, activeLoc.line) : false;
+	const peekLabel = `${picker.symbolLabel} ${t(usages ? "codePeekUsages" : "codePeekDefinitions")}`;
 	return createPortal(
 		<div
 			ref={ref}
-			className="lsp-def-picker"
-			role="listbox"
+			className={`lsp-def-picker is-peek${usages ? " is-usages" : " is-definitions"}`}
+			role="dialog"
 			tabIndex={-1}
-			aria-label={t("codeDefinitions")}
+			aria-label={peekLabel}
 			style={{ left, top }}
 			onKeyDown={(event) => {
 				if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onClose(); }
@@ -212,14 +336,15 @@ function DefinitionPickerPopover({
 			}}
 		>
 			<div className="lsp-def-picker-head">
-				<span>{t(picker.mode === "usages" ? "codeUsagesCount" : "codeDefinitionsCount", { n: picker.locations.length })}</span>
-				<span className="lsp-def-picker-keys" aria-hidden="true">↑↓ · ↵ · Esc</span>
+				<span className="lsp-def-picker-title"><code>{picker.symbolLabel}</code>{t(usages ? "codePeekUsages" : "codePeekDefinitions")}</span>
+				<span className="lsp-def-picker-source" title={sourcePath}>{sourcePath}</span>
+				<span className="lsp-def-picker-count">{t(usages ? "codePeekUsageCount" : "codePeekDefinitionCount", { n: picker.locations.length })}</span>
 			</div>
-			<div className="lsp-def-picker-list" ref={listRef}>
+			<div className="lsp-def-picker-list" ref={listRef} role="listbox" aria-label={peekLabel}>
 				{picker.locations.map((loc, index) => {
 					const pathLabel = loc.kind === "workspace" ? loc.path : loc.displayPath;
 					const { file } = compactLocationLabel(pathLabel);
-					const badge = declarationBadge(loc.preview);
+					const badge = usages ? null : declarationBadge(loc.preview);
 					const primaryText = loc.preview?.trim() || file;
 					return (
 						<button
@@ -232,7 +357,7 @@ function DefinitionPickerPopover({
 							onMouseEnter={() => setActive(index)}
 							onClick={() => onPick(loc)}
 						>
-							<span className={`lsp-def-badge tone-${badge.tone}`} aria-hidden="true">{badge.glyph}</span>
+							{badge && <span className={`lsp-def-badge tone-${badge.tone}`} aria-hidden="true">{badge.glyph}</span>}
 							<code className="lsp-def-picker-preview">{primaryText}</code>
 							<span className="lsp-def-picker-loc">
 								<span className="lsp-def-picker-file">{file}</span>
@@ -242,6 +367,30 @@ function DefinitionPickerPopover({
 					);
 				})}
 			</div>
+			{activeLoc && (
+				activeIsCurrent ? (
+					<DefinitionPeekCode
+						name={file.name}
+						text={currentText}
+						location={activeLoc}
+						notice={currentTruncated ? t("previewTruncated") : ""}
+					/>
+				) : activeLoc.kind === "workspace" ? (
+					<WorkspaceDefinitionPeekCode
+						key={`workspace:${file.cwd}:${activeLoc.path}`}
+						cwd={file.cwd}
+						location={activeLoc}
+						send={send}
+						connected={connected}
+					/>
+				) : (
+					<ExternalDefinitionPeekCode
+						key={`external:${file.cwd}:${activeLoc.token}`}
+						cwd={file.cwd}
+						location={activeLoc}
+					/>
+				)
+			)}
 			{activeLoc && (
 				<div className="lsp-def-picker-foot" title={`${activeFullPath}:${activeLoc.line}`}>
 					<span className="lsp-def-picker-fullpath">{activeFullPath}:{activeLoc.line}</span>
@@ -254,10 +403,11 @@ function DefinitionPickerPopover({
 
 function ExternalCodePreview({
 	file,
+	send,
+	connected,
 	onClose,
 	onOpenLocation,
 	onShowReferences,
-	onOutlineChange,
 	revealRequest,
 	headerHost,
 	actionsOnly = false,
@@ -301,22 +451,8 @@ function ExternalCodePreview({
 		requestAnimationFrame(() => editorRef.current?.revealLine(revealRequest.line, revealRequest.col ?? 1, true));
 	}, [doc, revealRequest, token]);
 
-	useEffect(() => {
-		if (!doc || !onOutlineChange) return;
-		onOutlineChange({ symbols: [], loading: true, fileName: file.name, visible: true });
-		const controller = new AbortController();
-		void languageDocumentSymbols({ cwd: file.cwd, token, signal: controller.signal }).then(res => {
-			if (controller.signal.aborted) return;
-			onOutlineChange({ symbols: res.ok ? res.symbols : [], loading: false, fileName: file.name, visible: true });
-		});
-		return () => {
-			controller.abort();
-			onOutlineChange({ symbols: [], loading: false, visible: false });
-		};
-	}, [doc, file.cwd, file.name, token, onOutlineChange]);
-
 	const lspExtensions = useMemo(() => createLspEditorExtensions({
-		onDefinition: (line, col, anchor) => {
+		onDefinition: (line, col, anchor, symbolLabel) => {
 			void languageDefinition({ cwd: file.cwd, token, line, col }).then(res => {
 				if (!res.ok || !res.locations.length) return;
 				if (res.locations.length === 1 && isSameNavLocation(res.locations[0], file, displayPath, line)) {
@@ -326,7 +462,7 @@ function ExternalCodePreview({
 						if (usages.length === 1) {
 							onOpenLocation?.(usages[0], { line, col });
 						} else if (usages.length > 1) {
-							setDefPicker({ mode: "usages", locations: usages, origin: { line, col }, anchor });
+							setDefPicker({ mode: "usages", locations: usages, origin: { line, col }, anchor, symbolLabel });
 						}
 					});
 					return;
@@ -334,7 +470,7 @@ function ExternalCodePreview({
 				if (res.locations.length === 1) {
 					onOpenLocation?.(res.locations[0], { line, col });
 				} else {
-					setDefPicker({ mode: "definitions", locations: res.locations, origin: { line, col }, anchor });
+					setDefPicker({ mode: "definitions", locations: res.locations, origin: { line, col }, anchor, symbolLabel });
 				}
 			});
 		},
@@ -412,6 +548,11 @@ function ExternalCodePreview({
 				{defPicker && (
 					<DefinitionPickerPopover
 						picker={defPicker}
+						file={file}
+						currentText={doc?.text ?? ""}
+						currentTruncated={doc?.truncated ?? false}
+						send={send}
+						connected={connected}
 						onPick={(loc) => {
 							setDefPicker(null);
 							onOpenLocation?.(loc, defPicker.origin);
@@ -459,7 +600,6 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 	scmDirty,
 	onOpenLocation,
 	onShowReferences,
-	onOutlineChange,
 	revealRequest,
 	headerHost,
 	actionsOnly = false,
@@ -629,12 +769,14 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 	// streamed over the /api/file HTTP endpoint; "none" is never previewable.
 	const kind = loaded?.kind ?? "text";
 
-	// --- Stage 4: Code navigation (LSP status, overlay lifecycle, outline, F12 / Shift+F12 / Hover) ---
+	// --- Stage 4: Code navigation (LSP status, overlay lifecycle, F12 / Shift+F12 / Hover) ---
 	const navigable = codeWorkspace && !dialog && !isMarkdown && kind === "text" && !isBinary && isNavigableCodePath(file.path);
 	const [lspApiOk, setLspApiOk] = useState(isLanguageApiAvailable);
 	const [lspStatus, setLspStatus] = useState<LanguageStatus | null>(null);
 	const [lspNotice, setLspNotice] = useState<string>("");
 	const [defPicker, setDefPicker] = useState<DefPickerState | null>(null);
+	const lspStatusRef = useRef<LanguageStatus | null>(null);
+	lspStatusRef.current = lspStatus;
 	const lspNoticeTimer = useRef<number | null>(null);
 	const lastRevealSeq = useRef(0);
 	const dirtyRef = useRef(dirty);
@@ -684,47 +826,6 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 		return () => controller.abort();
 	}, [navigable, lspApiOk, loaded, disabled, connected, file.cwd, file.path]);
 
-	// Keep the File Outline in the left sidebar synchronized with the open code file.
-	useEffect(() => {
-		if (!onOutlineChange) return;
-		if (!navigable || !lspApiOk || !loaded || disabled || !connected) {
-			onOutlineChange({ symbols: [], loading: false, visible: false });
-			return;
-		}
-		const controller = new AbortController();
-		const delay = dirty ? 450 : 60;
-		const timer = window.setTimeout(() => {
-			onOutlineChange({ symbols: [], loading: true, fileName: file.name, visible: true });
-			void languageDocumentSymbols({
-				cwd: file.cwd,
-				path: file.path,
-				overlay: currentOverlay(),
-				signal: controller.signal,
-			}).then(res => {
-				if (controller.signal.aborted) return;
-				if (!res.ok) {
-					if (res.unavailable) {
-						onOutlineChange({ symbols: [], loading: false, visible: false });
-						return;
-					}
-					if (res.status) setLspStatus(res.status);
-					onOutlineChange({ symbols: [], loading: false, fileName: file.name, visible: true });
-					return;
-				}
-				if (res.status) setLspStatus(res.status);
-				onOutlineChange({ symbols: res.symbols, loading: false, fileName: file.name, visible: true });
-			});
-		}, delay);
-		return () => {
-			window.clearTimeout(timer);
-			controller.abort();
-		};
-	}, [navigable, lspApiOk, loaded, disabled, connected, file.cwd, file.path, file.name, draft, dirty, onOutlineChange, currentOverlay]);
-
-	useEffect(() => () => {
-		onOutlineChange?.({ symbols: [], loading: false, visible: false });
-	}, [onOutlineChange]);
-
 	// Reveal requested target line/col once the document has loaded into CM6.
 	useEffect(() => {
 		if (!loaded || !revealRequest || revealRequest.key !== file.path || revealRequest.seq === lastRevealSeq.current) return;
@@ -743,12 +844,12 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 	const lspExtensions = useMemo(() => {
 		if (!codeWorkspace || dialog || !lspApiOk) return [];
 		return createLspEditorExtensions({
-			onDefinition: (line, col, anchor) => {
+			onDefinition: (line, col, anchor, symbolLabel) => {
 				if (!isNavigableCodePath(file.path)) {
 					flashLspNotice(t("lspStateUnsupported"));
 					return;
 				}
-				if (lspStatus?.state === "idle") {
+				if (lspStatusRef.current?.state === "idle") {
 					setLspStatus(prev => prev ? { ...prev, state: "starting" } : prev);
 				}
 				void languageDefinition({
@@ -788,7 +889,7 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 							} else if (usages.length === 1) {
 								onOpenLocation?.(usages[0], { line, col });
 							} else {
-								setDefPicker({ mode: "usages", locations: usages, origin: { line, col }, anchor });
+								setDefPicker({ mode: "usages", locations: usages, origin: { line, col }, anchor, symbolLabel });
 							}
 						});
 						return;
@@ -796,7 +897,7 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 					if (res.locations.length === 1) {
 						onOpenLocation?.(res.locations[0], { line, col });
 					} else {
-						setDefPicker({ mode: "definitions", locations: res.locations, origin: { line, col }, anchor });
+						setDefPicker({ mode: "definitions", locations: res.locations, origin: { line, col }, anchor, symbolLabel });
 					}
 				});
 			},
@@ -841,7 +942,7 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 				return res.hover;
 			},
 		});
-	}, [codeWorkspace, dialog, lspApiOk, file.cwd, file.path, lspStatus?.state, currentOverlay, flashLspNotice, onOpenLocation, onShowReferences, t]);
+	}, [codeWorkspace, dialog, lspApiOk, file.cwd, file.path, currentOverlay, flashLspNotice, onOpenLocation, onShowReferences, t]);
 	const showMarkdown =
 		isMarkdown && markdownPreview && kind === "text" && !isBinary;
 	const [gitBlameOpen, setGitBlameOpen] = useState(false);
@@ -1224,6 +1325,11 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 				{defPicker && (
 					<DefinitionPickerPopover
 						picker={defPicker}
+						file={file}
+						currentText={canEdit ? draft : loaded?.text ?? ""}
+						currentTruncated={loaded?.truncated ?? false}
+						send={send}
+						connected={connected}
 						onPick={(loc) => {
 							setDefPicker(null);
 							onOpenLocation?.(loc, defPicker.origin);

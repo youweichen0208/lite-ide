@@ -36,7 +36,6 @@ export interface FilesPanelProps {
 	onPreview: (path: string, name: string) => void;
 	workspaceProjects?: WorkspaceTreeProject[];
 	toolbarHost?: HTMLDivElement | null;
-	footer?: ReactNode;
 }
 
 export const FilesPanel = memo(function FilesPanel({
@@ -54,7 +53,6 @@ export const FilesPanel = memo(function FilesPanel({
 	onPreview,
 	workspaceProjects,
 	toolbarHost,
-	footer,
 }: FilesPanelProps) {
 	const t = useT();
 	const [selection, setSelection] = useState<{ cwd: string; path: string }>();
@@ -352,7 +350,6 @@ export const FilesPanel = memo(function FilesPanel({
 					})}
 				</div>
 			</div>
-			{footer}
 		</aside>
 	);
 });

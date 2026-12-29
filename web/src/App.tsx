@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FiChevronRight, FiX } from "react-icons/fi";
-import { useWorkbench } from "./use-workbench";
+import { FiX } from "react-icons/fi";
+import { useWorkbench, type PushNotice } from "./use-workbench";
 import { useWorkspaceScm } from "./use-workspace-scm";
 import { ChangesProvider, useChanges } from "./changes-context";
 import { useT } from "./i18n";
@@ -10,15 +10,13 @@ import { LeftPanel } from "./components/LeftPanel";
 import { FilesPanel } from "./components/FilesPanel";
 import { CodeWorkspace } from "./components/CodeWorkspace";
 import { FilePreviewContent, type FileNavigationGuard, type PreviewFile } from "./components/FilePreview";
-import { getCodeEditorHandle } from "./components/CodeFileEditor";
-import { CodeOutline } from "./components/CodeOutline";
 import type { ReferencesState } from "./components/ReferencesPanel";
 import type { PythonRunRequest } from "./components/PythonRunPanel";
 import { SnowyTerminalPane } from "./components/SnowyTerminalPane";
 import { FooterBar } from "./components/FooterBar";
 import { FluidDrawer } from "./components/FluidDrawer";
 import { EMPTY_NAV_HISTORY, pushNavigation, stepNavigation, type CodeNavHistoryState, type CodeNavTarget } from "./code-navigation";
-import { resetLanguageApiAvailability, type LanguageLocation, type LanguageSymbol } from "./language-client";
+import { resetLanguageApiAvailability, type LanguageLocation } from "./language-client";
 
 const ChangesPanel = lazy(() => import("./components/ChangesPanel").then((m) => ({ default: m.ChangesPanel })));
 const SettingsModal = lazy(() => import("./components/SettingsModal").then((m) => ({ default: m.SettingsModal })));
@@ -92,11 +90,12 @@ interface WorkbenchInnerProps {
 	workbench: ReturnType<typeof useWorkbench>["workbench"];
 	send: ReturnType<typeof useWorkbench>["send"];
 	dismissNotice: ReturnType<typeof useWorkbench>["dismissNotice"];
+	pushNotice: PushNotice;
 	terminal: ReturnType<typeof useWorkbench>["terminal"];
 	cwd: string;
 }
 
-function WorkbenchInner({ workbench, send, dismissNotice, terminal, cwd }: WorkbenchInnerProps) {
+function WorkbenchInner({ workbench, send, dismissNotice, pushNotice, terminal, cwd }: WorkbenchInnerProps) {
 	const t = useT();
 	const changes = useChanges();
 	const reviewOpen = !!changes?.open;
@@ -113,6 +112,7 @@ function WorkbenchInner({ workbench, send, dismissNotice, terminal, cwd }: Workb
 	const [terminalWidth, setTerminalWidth] = useState(() => readNum(TERMINAL_WIDTH_KEY, 440, 320, 760));
 	const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 	const [searchOpen, setSearchOpen] = useState(false);
+	const [sideSearchOpen, setSideSearchOpen] = useState(false);
 	const [settingsOpen, setSettingsOpen] = useState(false);
 
 	const [recentFiles, setRecentFiles] = useState<{ path: string; name: string }[]>([]);
@@ -123,11 +123,6 @@ function WorkbenchInner({ workbench, send, dismissNotice, terminal, cwd }: Workb
 	const [revealRequest, setRevealRequest] = useState<{ key: string; line: number; col?: number; seq: number } | null>(null);
 	const [referencesState, setReferencesState] = useState<ReferencesState | null>(null);
 	const [pythonRunRequest, setPythonRunRequest] = useState<PythonRunRequest | null>(null);
-	const [outlineState, setOutlineState] = useState<{ symbols: LanguageSymbol[]; loading: boolean; fileName?: string; visible: boolean }>({
-		symbols: [],
-		loading: false,
-		visible: false,
-	});
 
 	const activeTab = useMemo(
 		() => (activeTabKey ? openTabs.find((tab) => editorTabKey(tab) === activeTabKey) ?? null : null),
@@ -145,7 +140,7 @@ function WorkbenchInner({ workbench, send, dismissNotice, terminal, cwd }: Workb
 		if (workbench.status === "open") resetLanguageApiAvailability();
 	}, [workbench.status]);
 
-	// Clear open tabs / recent files / references / outline when switching workspace directory.
+	// Clear open tabs / recent files / references when switching workspace directory.
 	useEffect(() => {
 		if (prevCwd.current === cwd) return;
 		prevCwd.current = cwd;
@@ -155,7 +150,7 @@ function WorkbenchInner({ workbench, send, dismissNotice, terminal, cwd }: Workb
 		setActiveTabDirty(false);
 		setReferencesState(null);
 		setPythonRunRequest(null);
-		setOutlineState({ symbols: [], loading: false, visible: false });
+		setSideSearchOpen(false);
 		setNavState(EMPTY_NAV_HISTORY);
 	}, [cwd]);
 
@@ -309,7 +304,6 @@ function WorkbenchInner({ workbench, send, dismissNotice, terminal, cwd }: Workb
 					const fallback = nextTabs[idx - 1] ?? nextTabs[idx] ?? null;
 					setActiveTabKey(fallback ? editorTabKey(fallback) : null);
 					setActiveTabDirty(false);
-					if (!fallback) setOutlineState({ symbols: [], loading: false, visible: false });
 				}
 				return nextTabs;
 			});
@@ -358,6 +352,13 @@ function WorkbenchInner({ workbench, send, dismissNotice, terminal, cwd }: Workb
 			if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "p") {
 				event.preventDefault();
 				setSearchOpen(true);
+				return;
+			}
+			if (mod && !event.altKey && event.shiftKey && event.key.toLowerCase() === "f") {
+				event.preventDefault();
+				if (leftCollapsed) toggleLeftCollapsed();
+				setMobileDrawerOpen(true);
+				setSideSearchOpen(true);
 				return;
 			}
 			if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "b") {
@@ -439,7 +440,9 @@ function WorkbenchInner({ workbench, send, dismissNotice, terminal, cwd }: Workb
 
 	const leftOverlay = vw < 1180;
 	const singlePane = vw < 960;
-	const projectName = cwd.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) || cwd;
+	const hasWorkspaceProjects = !!workbench.projectWorkspaces?.workspaces.some((w) => w.paths.length > 0);
+	const rawProjectName = cwd.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) || cwd;
+	const projectName = hasWorkspaceProjects && rawProjectName && rawProjectName !== "/" ? rawProjectName : "Lite IDE";
 	const activeFilePath = activeTab && !activeTab.external ? activeTab.path : undefined;
 	const refreshScm = useCallback(() => {
 		send({ type: "scm_status", reqId: 1 });
@@ -501,12 +504,26 @@ function WorkbenchInner({ workbench, send, dismissNotice, terminal, cwd }: Workb
 						onToggleDirectory={toggleLeftCollapsed}
 						reviewOpen={reviewOpen}
 						changedCount={workspaceScm.files.length}
-						onShowFiles={closeReview}
-						onOpenSearch={() => setSearchOpen(true)}
+						onShowFiles={() => { closeReview(); setSideSearchOpen(false); }}
+						searchOpen={sideSearchOpen}
+						onOpenSearch={() => {
+							if (sideSearchOpen) setSideSearchOpen(false);
+							else {
+								if (leftCollapsed) toggleLeftCollapsed();
+								setMobileDrawerOpen(true);
+								setSideSearchOpen(true);
+							}
+						}}
+						onCloseSearch={() => setSideSearchOpen(false)}
+						onOpenMatch={(path, line, col) => {
+							if (leftOverlay) setMobileDrawerOpen(false);
+							openPreview(path, path.split("/").at(-1) ?? path, line, col);
+						}}
 						onToggleReview={toggleReview}
 						ready={workbench.ready}
 						status={workbench.status}
 						cwd={cwd}
+						workspaceRoot={workbench.state?.workspaceRoot ?? null}
 						projects={workbench.projects}
 						projectWorkspaces={workbench.projectWorkspaces}
 						projectWorkspaceResult={workbench.projectWorkspaceResult}
@@ -519,7 +536,11 @@ function WorkbenchInner({ workbench, send, dismissNotice, terminal, cwd }: Workb
 									workspaceProjects={workspaceTreeProjects}
 									toolbarHost={toolbarHost}
 									selectedPath={activeFilePath}
-									onSearchFiles={() => setSearchOpen(true)}
+									onSearchFiles={() => {
+										if (leftCollapsed) toggleLeftCollapsed();
+										setMobileDrawerOpen(true);
+										setSideSearchOpen(true);
+									}}
 									active={workbench.ready && (!leftOverlay || mobileDrawerOpen)}
 									send={send}
 									files={workbench.files}
@@ -532,22 +553,6 @@ function WorkbenchInner({ workbench, send, dismissNotice, terminal, cwd }: Workb
 										if (leftOverlay) setMobileDrawerOpen(false);
 										openPreview(path, name);
 									}}
-									footer={outlineState.visible && activeTab && !reviewOpen ? (
-										<CodeOutline
-											symbols={outlineState.symbols}
-											loading={outlineState.loading}
-											fileName={outlineState.fileName}
-											onSelect={(line, col) => {
-												if (leftOverlay) setMobileDrawerOpen(false);
-												getCodeEditorHandle(document.querySelector(".code-workspace .fp-code-editor"))?.revealLine(line, col, true);
-											}}
-										/>
-									) : !activeTab ? (
-										<div className="winc-outline-stub" aria-hidden="true">
-											<FiChevronRight />
-											<span>{t("codeOutline")}</span>
-										</div>
-									) : undefined}
 								/>
 							</div>
 						)}
@@ -622,7 +627,7 @@ function WorkbenchInner({ workbench, send, dismissNotice, terminal, cwd }: Workb
 													scmDirty={workbench.scmDirty}
 													onOpenLocation={openLocation}
 													onShowReferences={setReferencesState}
-													onOutlineChange={setOutlineState}
+
 													revealRequest={revealRequest}
 													headerHost={!reviewOpen ? topbarFileHost : null}
 													canNavBack={navState.index > 0}
@@ -697,6 +702,7 @@ function WorkbenchInner({ workbench, send, dismissNotice, terminal, cwd }: Workb
 										onToggleTerminal={toggleTerminal}
 										workbench={workbench}
 										send={send}
+										pushNotice={pushNotice}
 										terminal={terminal}
 									/>
 								</aside>
@@ -752,7 +758,7 @@ function WorkbenchInner({ workbench, send, dismissNotice, terminal, cwd }: Workb
 const noopOpenChange = () => {};
 
 export function App() {
-	const { workbench, send, dismissNotice, terminal } = useWorkbench();
+	const { workbench, send, dismissNotice, pushNotice, terminal } = useWorkbench();
 	const cwd = workbench.state?.cwd ?? "";
 
 	return (
@@ -761,6 +767,7 @@ export function App() {
 				workbench={workbench}
 				send={send}
 				dismissNotice={dismissNotice}
+				pushNotice={pushNotice}
 				terminal={terminal}
 				cwd={cwd}
 			/>
