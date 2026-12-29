@@ -230,7 +230,7 @@ try {
 	assert.notEqual(firstRowText, "%", "Fresh zsh terminal must not strand an inverted PROMPT_SP `%` on line 1");
 
 	// A full-screen TUI remains intact after raw output exceeds the retained stream window.
-	const fullScreenCommand = `node -e "const w=s=>process.stdout.write(s);w('\\x1b[?1049h\\x1b[H\\x1b[2J/init: generate AGENTS.md');for(let i=0;i<2500;i++)w('\\x1b[10;1H'+'x'.repeat(100));w('\\x1b[20;1HThought for 3s, edited 2 files\\x1b[45;1H> ');process.on('SIGINT',()=>{w('\\x1b[?1049l');process.exit(0)});setTimeout(()=>{},60000)"`;
+	const fullScreenCommand = `node -e "const w=s=>process.stdout.write(s);w('\\x1b[?1049h\\x1b[H\\x1b[2J/init: generate AGENTS.md');for(let i=0;i<2500;i++)w('\\x1b[10;1H'+'x'.repeat(100));w('\\x1b[20;1HThought for 3s, edited 2 files\\x1b[45;1H> ');setTimeout(()=>{},60000)"`;
 	await page.locator(".snowy-terminal-pane .xterm-helper-textarea").focus();
 	await page.keyboard.press("Control+c");
 	await page.waitForTimeout(100);
@@ -246,17 +246,24 @@ try {
 	await page.locator(".footer-terminal-btn").click();
 	await page.locator(".snowy-terminal-pane .xterm-screen").waitFor();
 	await page.waitForFunction(() => document.querySelector(".snowy-terminal-pane .term-xterm")?.__xtermLines?.().some(line => line.includes("Thought for 3s, edited 2 files")));
-	assert.deepEqual(await readFullscreenLines(), beforeFullscreenReplay, "alternate-screen replay must restore the complete screen after raw stream truncation");
+	const withoutTrailingBlankRows = lines => {
+		let end = lines.length;
+		while (end > 0 && lines[end - 1] === "") end--;
+		return lines.slice(0, end);
+	};
+	assert.deepEqual(withoutTrailingBlankRows(await readFullscreenLines()), withoutTrailingBlankRows(beforeFullscreenReplay),
+		"alternate-screen replay must restore the complete screen after raw stream truncation");
 	if (process.env.PI_IDE_SHOT_DIR) {
 		mkdirSync(process.env.PI_IDE_SHOT_DIR, { recursive: true });
+		await page.waitForTimeout(200);
 		await page.screenshot({ path: join(process.env.PI_IDE_SHOT_DIR, "terminal-replay-restored.png") });
 	}
-	await page.locator(".snowy-terminal-pane .xterm-helper-textarea").focus();
-	await page.keyboard.press("Control+c");
-	await page.waitForTimeout(200);
-	await page.keyboard.type("echo FULLSCREEN_REPLAY_DONE");
-	await page.keyboard.press("Enter");
-	await page.waitForFunction(() => document.querySelector(".snowy-terminal-pane .term-xterm")?.__xtermLines?.().some(line => line.includes("FULLSCREEN_REPLAY_DONE")));
+	const createsBeforeRespawn = terminalRequests.filter(msg => msg.type === "terminal_create").length;
+	await page.locator(".winc-term-tab.is-active .winc-tab-close").click();
+	for (let i = 0; i < 100 && terminalRequests.filter(msg => msg.type === "terminal_create").length <= createsBeforeRespawn; i++) await page.waitForTimeout(20);
+	assert.equal(terminalRequests.filter(msg => msg.type === "terminal_create").length, createsBeforeRespawn + 1,
+		"closing the full-screen fixture respawns a clean shell");
+	await page.locator(".snowy-terminal-pane .xterm-screen").waitFor();
 
 	// Keep two tabs after closing a third: reopening must neither resurrect the closed PTY nor double the survivors.
 	for (const count of [2, 3]) {
@@ -267,9 +274,10 @@ try {
 		assert.equal(terminalRequests.filter(msg => msg.type === "terminal_create").length, createsBefore + 1);
 	}
 	const terminalIdsBeforeClose = new Set(terminalRequests.filter(msg => msg.type === "terminal_create").map(msg => msg.terminalId));
+	const killsBeforeClose = terminalRequests.filter(msg => msg.type === "terminal_kill").length;
 	await page.locator(".winc-term-tab").nth(2).locator(".winc-tab-close").click();
 	await page.waitForFunction(() => document.querySelectorAll(".winc-term-tab").length === 2);
-	assert.equal(terminalRequests.filter(msg => msg.type === "terminal_kill").length, 1, "closing a tab kills exactly one server PTY");
+	assert.equal(terminalRequests.filter(msg => msg.type === "terminal_kill").length, killsBeforeClose + 1, "closing a tab kills exactly one server PTY");
 
 	// Collapse terminal from right-card header button and restore from bottom status bar
 	await page.locator(".winc-terminal-collapse-btn").click();

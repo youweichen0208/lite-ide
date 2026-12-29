@@ -33,7 +33,7 @@ Lite IDE（`@youweichen/lite-ide`）是纯轻量 IDE 工作台（Web + Electron 
 | 编辑器、Diff 槽与文件缓存 | `web/src/components/{CodeFileEditor,FilePreview,CodeWorkspace,RichMarkdownEditor}.tsx`、`web/src/{file-content-cache,file-diff-markers,code-editor-languages,file-document}.ts`、`server/files-service.ts`。 |
 | Python 文件内运行 | `server/python-env.ts`、`server/python-runner.ts`、`web/src/python-runner-client.ts`、`web/src/components/PythonRunPanel.tsx`。 |
 | Workspace 与文件树 | `web/src/components/{LeftPanel,FilesPanel,TopBar,FooterBar}.tsx`、`web/src/project-workspaces.ts`、`server/project-workspaces.ts`、`server/workspace-roots.ts`。 |
-| 终端、SCM 与 Review | `server/terminals.ts`、`server/terminal-registry.ts`、`server/scm.ts`、`server/scm-review.ts`、`server/scm-operation.ts`、`web/src/components/{SnowyTerminalPane,TermXterm,ChangesPanel,FileGitHistoryPanel,ReviewActions}.tsx`、`web/vite.config.ts`。 |
+| 终端、SCM 与 Review | `server/terminals.ts`、`server/terminal-screen.ts`（alternate screen 快照重放）、`server/terminal-registry.ts`、`server/scm.ts`、`server/scm-review.ts`、`server/scm-operation.ts`、`web/src/components/{SnowyTerminalPane,TermXterm,ChangesPanel,FileGitHistoryPanel,ReviewActions}.tsx`、`web/vite.config.ts`。 |
 | 桌面端、打包与 CLI | `electron/main.mjs`、`electron-builder.yml`、`bin/lite-ide.mjs`、`Dockerfile`、`web/src/styles.css`、`web/src/i18n.tsx`。 |
 
 ## 验证与提交前门禁

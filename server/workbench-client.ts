@@ -350,7 +350,7 @@ export class WorkbenchClient {
 				const key = this.resolveTerminalWorkspace(msg.workspaceId);
 				const mgr = key ? this.terminals.get(key) : undefined;
 				if (!mgr || !key) return;
-				const item = mgr.replay().find((entry) => entry.terminalId === msg.terminalId);
+				const item = await mgr.replay(msg.terminalId);
 				if (item) {
 					send({ type: "terminal_output", workspaceId: key, terminalId: item.terminalId, data: item.data, replay: true });
 				}

@@ -26,6 +26,7 @@ import "./patch-node-pty.js";
 import { spawn, type IPty } from "node-pty";
 
 import type { CommandDef, ServerMessage, TerminalInfo, TerminalPathStyle } from "./protocol.js";
+import { TerminalScreen } from "./terminal-screen.js";
 
 // ---------------------------------------------------------------------------
 // .pi/commands.json
@@ -151,6 +152,7 @@ interface TermEntry {
 	/** Append-only output window. The cursor is an absolute character offset. */
 	output: string;
 	outputOffset: number;
+	screen: TerminalScreen;
 	waiters: Set<() => void>;
 	/** Coalesced outbound output (see OUTPUT_FLUSH_MS) not yet sent to the browser. */
 	pendingOut: string;
@@ -517,7 +519,7 @@ export class TerminalManager {
 		// starts a fresh PTY and discards its old history — but only after the
 		// slot check, so a rejected request keeps its retained output.
 		if (!this.ensureSpawnAllowed(id)) return null;
-		this.history.delete(id);
+		this.discardHistory(id);
 		const safeCwd = this.safeCwd(cwd || fallbackCwd);
 		if (!safeCwd) {
 			this.fail(id, "终端工作目录必须位于当前工作区内");
@@ -598,8 +600,9 @@ export class TerminalManager {
 			cols = existing.cols || cols;
 			rows = existing.rows || rows;
 			this.terms.delete(id);
+			existing.screen.dispose();
 		}
-		this.history.delete(id);
+		this.discardHistory(id);
 
 		const ok = this.spawnShell(id, dir, cols, rows, title, def);
 		if (!ok) return;
@@ -677,6 +680,10 @@ export class TerminalManager {
 			command,
 			output: "",
 			outputOffset: 0,
+			screen: new TerminalScreen(
+				Math.max(2, Math.floor(cols) || 80),
+				Math.max(2, Math.floor(rows) || 24),
+			),
 			waiters: new Set(),
 			pendingOut: "",
 			flushTimer: null,
@@ -741,6 +748,7 @@ export class TerminalManager {
 	}
 
 	private appendOutput(entry: TermEntry, data: string): void {
+		entry.screen.write(data);
 		entry.output += data;
 		if (entry.output.length > MAX_OUTPUT) {
 			const drop = entry.output.length - MAX_OUTPUT;
@@ -816,6 +824,11 @@ export class TerminalManager {
 		return this.terms.get(id) ?? this.history.get(id);
 	}
 
+	private discardHistory(id: string): void {
+		this.history.get(id)?.screen.dispose();
+		this.history.delete(id);
+	}
+
 	list(): TerminalInfo[] {
 		return [...this.terms.values(), ...this.history.values()].map((entry) => this.info(entry));
 	}
@@ -824,11 +837,13 @@ export class TerminalManager {
 		this.emit({ type: "terminal_list", terminals: this.list() });
 	}
 
-	/** Retained output window, replayed when the user returns to this workspace. */
-	replay(): { terminalId: string; data: string }[] {
-		return [...this.terms.values(), ...this.history.values()]
-			.filter((entry) => entry.output.length > 0)
-			.map((entry) => ({ terminalId: entry.id, data: entry.output }));
+	/** Retained output or an exact alternate-screen snapshot for a returning client. */
+	async replay(id: string): Promise<{ terminalId: string; data: string } | null> {
+		const entry = this.find(id);
+		if (!entry || entry.output.length === 0) return null;
+		this.flushPending(entry);
+		const snapshot = await entry.screen.alternateSnapshot();
+		return { terminalId: entry.id, data: snapshot ?? entry.output };
 	}
 
 	private closeInput(entry: TermEntry): void {
@@ -888,7 +903,7 @@ export class TerminalManager {
 		while (this.history.size >= MAX_TERMINAL_HISTORY) {
 			const oldest = this.history.keys().next().value;
 			if (typeof oldest !== "string") break;
-			this.history.delete(oldest);
+			this.discardHistory(oldest);
 		}
 		this.history.set(id, entry);
 		this.emit({ type: "terminal_exit", terminalId: id, exitCode });
@@ -899,13 +914,13 @@ export class TerminalManager {
 		const entry = this.terms.get(id);
 		if (!entry || entry.exited) return;
 		try {
-			entry.pty.resize(
-				Math.max(2, Math.floor(cols) || 80),
-				Math.max(2, Math.floor(rows) || 24),
-			);
+			const nextCols = Math.max(2, Math.floor(cols) || 80);
+			const nextRows = Math.max(2, Math.floor(rows) || 24);
+			entry.pty.resize(nextCols, nextRows);
+			entry.screen.resize(nextCols, nextRows);
 			// Remember the size so an in-place restart spawns at the same dims.
-			entry.cols = Math.max(2, Math.floor(cols) || 80);
-			entry.rows = Math.max(2, Math.floor(rows) || 24);
+			entry.cols = nextCols;
+			entry.rows = nextRows;
 		} catch {
 			// PTY already gone — nothing to do.
 		}
@@ -924,11 +939,14 @@ export class TerminalManager {
 				// already dead
 			}
 			this.terms.delete(id);
+			entry.screen.dispose();
 			this.emit({ type: "terminal_exit", terminalId: id, exitCode: null });
 			this.emitList();
 			return;
 		}
-		if (this.history.delete(id)) this.emitList();
+		const retained = this.history.has(id);
+		this.discardHistory(id);
+		if (retained) this.emitList();
 	}
 
 	/**
@@ -966,8 +984,9 @@ export class TerminalManager {
 		for (const entry of this.terms.values()) {
 			for (const wake of entry.waiters) wake();
 			entry.waiters.clear();
-
+			entry.screen.dispose();
 		}
+		for (const entry of this.history.values()) entry.screen.dispose();
 		this.terms.clear();
 		this.history.clear();
 		this.emitList();

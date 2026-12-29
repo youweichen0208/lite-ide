@@ -104,7 +104,8 @@ export class TerminalRegistry {
 		const idle = [...this.slots.entries()]
 			.filter(([, slot]) => slot.manager.liveCount() === 0)
 			.sort((a, b) => a[1].lastUsedAt - b[1].lastUsedAt);
-		for (const [key] of idle.slice(0, Math.max(0, idle.length - MAX_IDLE_WORKSPACES))) {
+		for (const [key, slot] of idle.slice(0, Math.max(0, idle.length - MAX_IDLE_WORKSPACES))) {
+			slot.manager.killAll();
 			this.slots.delete(key);
 		}
 	}

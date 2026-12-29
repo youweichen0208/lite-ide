@@ -8,7 +8,7 @@
 
 | 改动领域 | 核心覆盖内容 | 执行命令 |
 | --- | --- | --- |
-| **IDE 三栏布局 / 浮岛视觉 / Workspace 隔离 / 终端拖放与 DECRQM** | 无多余面板、260px/56px 侧栏、IDEA 文件树、外部启动 `LITE_IDE_CWD` 不泄漏且零误报终端通知、CM6 与内嵌 Markdown、雪景 PTY 回显、本地文件路径转义插入且不自动回车、Web 无完整路径通知、DECRQM 防假死、Review 与设置弹窗、1440/1180/1024/768px 零溢出与零幽灵列、macOS `lite-desktop-darwin` 红绿灯避让 | `node tests/ide-three-column-layout-test.mjs` |
+| **IDE 三栏布局 / 浮岛视觉 / Workspace 隔离 / 终端拖放、DECRQM 与全屏重放** | 无多余面板、260px/56px 侧栏、IDEA 文件树、外部启动 `LITE_IDE_CWD` 不泄漏且零误报终端通知、CM6 与内嵌 Markdown、雪景 PTY 回显、本地文件路径转义插入且不自动回车、Web 无完整路径通知、DECRQM 防假死、超过 200,000 字符的 alternate screen 收起/重开后内容与行位一致、Review 与设置弹窗、1440/1180/1024/768px 零溢出与零幽灵列、macOS `lite-desktop-darwin` 红绿灯避让 | `node tests/ide-three-column-layout-test.mjs` |
 | **TypeScript LSP 与服务端安全** | `tsgo` 启动、`killPidTree`（17/7）与 `workspacePath`（13/4）跨文件引用、未保存 Overlay 与 `didClose` 还原、外部只读令牌 `(clientId, cwd)` 绑定与敏感路径拒绝 | `npx vitest run tests/unit/language-lsp.test.ts && node tests/language-typescript-test.mjs` |
 | **前端代码导航与 Diff 槽交互** | F12 / ⌘+点击跳转定义、Go to Declaration or Usages、Back/Forward 导航栈、悬停文档、大纲、⌘P 符号搜索、实时未保存 Diff 标记与 `DiffHunkPopover` 回滚 | `npx vitest run tests/unit/code-navigation.test.ts tests/unit/file-diff-markers.test.ts && node tests/code-navigation-browser-test.mjs` |
 | **Python 文件内运行与 Pyright LSP** | 解释器发现优先级、流式 stdout/stderr、Stdin 刷题输入、Traceback 跳转、死循环进程组强杀、512 KiB 截断、Pyright `didOpen` 同步与跨文件 F12/Hover/大纲 | `npx vitest run tests/unit/python-runner.test.ts tests/unit/python-lsp.test.ts && node tests/python-ide-browser-test.mjs` |
