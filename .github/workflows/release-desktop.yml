@@ -119,7 +119,7 @@ jobs:
   build-win:
     needs: prepare-release
     if: ${{ github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'win' }}
-    runs-on: windows-2022
+    runs-on: windows-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
