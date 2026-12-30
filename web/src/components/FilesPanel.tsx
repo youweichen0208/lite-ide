@@ -83,7 +83,7 @@ export const FilesPanel = memo(function FilesPanel({
 		}
 		return { fileBadges: filesMap, folderBadges: foldersMap };
 	}, [changed]);
-	const [showHidden, setShowHidden] = useState(false);
+	const [showHidden, setShowHidden] = useState(true);
 	const [controlsOpen, setControlsOpen] = useState(false);
 	const controlsRef = useRef<HTMLDivElement>(null);
 	useEffect(() => {
@@ -240,7 +240,6 @@ export const FilesPanel = memo(function FilesPanel({
 		{directories[path]?.truncated && <div className="panel-empty files-truncated">{t("filesTruncated")}</div>}
 	</>;
 
-	const hiddenRootEntries = directoryEntries("").filter(entry => entry.name.startsWith("."));
 	const fallbackRootName = cwd.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) || cwd;
 	const projectRoots: Array<WorkspaceTreeProject | { path: string; name: string; active: true; pending: false }> = useMemo(() => {
 		if (workspaceProjects !== undefined) {
@@ -342,13 +341,6 @@ export const FilesPanel = memo(function FilesPanel({
 								{proj.active && creating && <CreateFileForm key={cwd} cwd={cwd} send={send} fileResult={fileResult} onCancel={() => setCreating(false)} onCreated={path => { setCreating(false); refreshFiles(); onPreview(path, path.split("/").at(-1)!); }} />}
 								{expandedRoot && <div role="group">
 									{directories[""] ? renderDirectory("", 1) : <div className="panel-empty">{t("loading")}</div>}
-									{hiddenRootEntries.length > 0 && <div className="tree-aux-group">
-										<button type="button" className="tree-hidden-summary" aria-expanded={showHidden} onClick={() => setShowHidden(!showHidden)} title={hiddenRootEntries.map(entry => entry.name).join(", ")}>
-											<FiEyeOff aria-hidden="true" />
-											{showHidden ? t("collapseHiddenItems") : t("showHiddenCount", { n: hiddenRootEntries.length })}
-											{!showHidden && <FiChevronRight aria-hidden="true" />}
-										</button>
-									</div>}
 								</div>}
 							</div>
 						);
