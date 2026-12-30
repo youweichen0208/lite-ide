@@ -1,6 +1,6 @@
-import { access, readdir } from "node:fs/promises";
+import { access, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { ServerMessage } from "./protocol.js";
 
 /** List subdirectories for the workspace picker (`browse_dirs`).
@@ -15,17 +15,25 @@ import type { ServerMessage } from "./protocol.js";
  */
 export async function browseDirs(path: string | undefined, emit: (msg: ServerMessage) => void): Promise<void> {
 	const MAX = 500;
-	const target = resolve(path?.trim() || homedir());
+	const raw = path?.trim();
+	const normalizedInput = raw && process.platform === "win32" && /^[A-Za-z]:$/.test(raw) ? `${raw}\\` : raw;
+	const target = resolve(normalizedInput || homedir());
 	try {
 		const dirents = await readdir(target, { withFileTypes: true });
 		const dirs: string[] = [];
 		for (const d of dirents) {
-			// Symlinked directories are worth following (project checkouts
-			// are often symlinked), but a broken link must not abort the
-			// whole listing — isDirectory() is false for those, which is
-			// the behaviour we want anyway.
-			if (!d.isDirectory()) continue;
 			if (d.name.startsWith(".")) continue; // dotfolders: noise here
+			let isDir = d.isDirectory();
+			if (!isDir && d.isSymbolicLink()) {
+				// Symlinked directories and Windows NTFS junctions return isDirectory() === false;
+				// follow them with stat() while ignoring broken or unreadable targets.
+				try {
+					isDir = (await stat(join(target, d.name))).isDirectory();
+				} catch {
+					isDir = false;
+				}
+			}
+			if (!isDir) continue;
 			dirs.push(d.name);
 			if (dirs.length >= MAX) break;
 		}

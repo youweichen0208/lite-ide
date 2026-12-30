@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync, renameSync, statSync, unwatchFile, watchFile } from "node:fs";
+import { readFileSync, realpathSync, renameSync, statSync, unwatchFile, watchFile } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import type { ProjectWorkspace, ProjectWorkspaceAction, ProjectWorkspaceCatalog } from "./protocol.js";
 import { writeFileAtomic } from "./private-file.js";
@@ -52,7 +52,7 @@ export class ProjectWorkspaceStore {
 		for (const group of legacy.workspaces) {
 			const same = next.workspaces.find((entry) => entry.name.toLowerCase() === group.name.toLowerCase());
 			if (same) {
-				for (const path of group.paths) if (!same.paths.includes(path) && same.paths.length < 1000) { same.paths.push(path); changed = true; }
+				for (const path of group.paths) if (!same.paths.some((p) => sameProjectPath(p, path)) && same.paths.length < 1000) { same.paths.push(path); changed = true; }
 			} else if (next.workspaces.length < 100) {
 				const id = next.workspaces.some((entry) => entry.id === group.id) ? randomUUID() : group.id;
 				next.workspaces.push({ id, name: group.name, paths: [...group.paths], ...(group.projectNames ? { projectNames: { ...group.projectNames } } : {}) });
@@ -92,7 +92,7 @@ export class ProjectWorkspaceStore {
 				case "delete": deleted = group; next.workspaces = next.workspaces.filter((entry) => entry.id !== group.id); break;
 				case "add": {
 					const path = checkedProjectPath(action.path);
-					if (!group.paths.includes(path)) {
+					if (!group.paths.some((existing) => sameProjectPath(existing, path))) {
 						if (group.paths.length >= 1000) throw new Error("Project limit reached (1000 per workspace)");
 						group.paths.push(path);
 					}
@@ -100,16 +100,22 @@ export class ProjectWorkspaceStore {
 				}
 				case "rename_project": {
 					if (typeof action.path !== "string" || !isAbsolute(action.path)) throw new Error("Project path must be absolute");
-					const path = resolve(action.path);
-					if (!group.paths.includes(path)) throw new Error("Project no longer belongs to this workspace");
-					group.projectNames = { ...group.projectNames, [path]: checkedName(action.name) };
+					const target = resolve(action.path);
+					const matched = group.paths.find((existing) => sameProjectPath(existing, target));
+					if (!matched) throw new Error("Project no longer belongs to this workspace");
+					group.projectNames = { ...group.projectNames, [matched]: checkedName(action.name) };
 					break;
 				}
 				case "remove": {
 					if (typeof action.path !== "string" || !isAbsolute(action.path)) throw new Error("Project path must be absolute");
+					const target = resolve(action.path);
 					// Missing directories can still be removed from a group.
-					group.paths = group.paths.filter((path) => path !== resolve(action.path));
-					if (group.projectNames) delete group.projectNames[resolve(action.path)];
+					const removed = group.paths.filter((path) => sameProjectPath(path, target));
+					group.paths = group.paths.filter((path) => !sameProjectPath(path, target));
+					if (group.projectNames) {
+						for (const key of removed) delete group.projectNames[key];
+						delete group.projectNames[target];
+					}
 					break;
 				}
 				default: throw new Error("Invalid workspace action");
@@ -159,11 +165,19 @@ function checkedName(value: unknown): string {
 	return name;
 }
 
+function sameProjectPath(a: string, b: string): boolean {
+	if (a === b) return true;
+	return process.platform === "win32" && resolve(a).toLowerCase() === resolve(b).toLowerCase();
+}
+
 function checkedProjectPath(value: unknown): string {
 	if (typeof value !== "string" || !isAbsolute(value)) throw new Error("Project path must be absolute");
-	const path = resolve(value);
-	if (!statSync(path).isDirectory()) throw new Error("Project path must be a directory");
-	return path;
+	const resolved = resolve(value);
+	if (!statSync(resolved).isDirectory()) throw new Error("Project path must be a directory");
+	if (process.platform === "win32") {
+		try { return realpathSync.native(resolved); } catch { /* fall back to resolved */ }
+	}
+	return resolved;
 }
 
 function checkDuplicate(catalog: ProjectWorkspaceCatalog, name: string, exceptId?: string): void {
