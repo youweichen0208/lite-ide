@@ -3492,11 +3492,13 @@ html.lite-desktop-win32 .desktop-window-controls button::before {
 	background: var(--caption-fill); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--caption-ink) 14%, transparent);
 }
 .desktop-window-close { --caption-fill: var(--caption-close); }
+.desktop-window-minimize { --caption-fill: var(--caption-minimize); }
 .desktop-window-zoom { --caption-fill: var(--caption-zoom); }
 html.lite-desktop-win32 .desktop-window-controls button > svg {
 	grid-area: 1 / 1; z-index: 1; width: 10px; height: 10px; opacity: 0; stroke-width: 3;
 }
 html.lite-desktop-win32 .desktop-window-controls:is(:hover, :focus-within) button > svg { opacity: .85; }
+html.lite-desktop-win32 .desktop-window-controls button:hover { background: transparent; color: var(--caption-ink); }
 html.lite-desktop-win32 .desktop-window-controls button:active::before { filter: brightness(.86); }
 html.lite-desktop-win32 .desktop-window-controls button:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
 @media (forced-colors: active) {
@@ -11833,9 +11835,11 @@ main.main, .wiki-assistant .main {
 	opacity: 1;
 	pointer-events: auto;
 }
+.winc-workspace-row .winc-add-project-btn,
 .winc-tree-toolbar-host .tree-menu-trigger {
 	display: inline-grid;
 	place-items: center;
+	flex: none;
 	width: 22px;
 	height: 22px;
 	min-width: 22px;
@@ -11848,14 +11852,20 @@ main.main, .wiki-assistant .main {
 	cursor: pointer;
 	transition: background-color 120ms ease, color 120ms ease;
 }
+.winc-workspace-row .winc-add-project-btn:hover:not(:disabled),
 .winc-tree-toolbar-host .tree-menu-trigger:hover {
 	background: var(--winc-tab-hover);
 	color: var(--heading);
+}
+.winc-workspace-row .winc-add-project-btn:disabled {
+	opacity: 0.45;
+	cursor: default;
 }
 .winc-tree-toolbar-host .tree-menu-trigger.active {
 	background: var(--winc-tab-active);
 	color: var(--heading);
 }
+.winc-workspace-row .winc-add-project-btn svg,
 .winc-tree-toolbar-host .tree-menu-trigger svg {
 	width: 13.5px;
 	height: 13.5px;
@@ -11890,7 +11900,10 @@ main.main, .wiki-assistant .main {
 .ide-shell .compact-navigation.directory-collapsed .compact-workspace-trigger > .winc-ws-badge {
 	display: inline-grid;
 }
-.ide-shell .compact-navigation.directory-collapsed .compact-workspace-trigger > :not(.winc-ws-badge) {
+.ide-shell .compact-navigation.directory-collapsed .compact-workspace-trigger > .winc-ws-icon {
+	display: block;
+}
+.ide-shell .compact-navigation.directory-collapsed .compact-workspace-trigger > :not(.winc-ws-badge, .winc-ws-icon) {
 	display: none;
 }
 .ide-shell .compact-navigation.directory-collapsed .compact-project-shortcut {
@@ -12821,15 +12834,33 @@ html:is(.lite-desktop-darwin, .lite-desktop-win32) .design-workspace.ide-workben
 	border: 0;
 	border-radius: var(--r-sm);
 }
-html:is(.lite-desktop-darwin, .lite-desktop-win32) .design-workspace.ide-workbench-root .winc-left-header,
-html:is(.lite-desktop-darwin, .lite-desktop-win32) .design-workspace.ide-workbench-root .topbar.ide-editor-header,
-html:is(.lite-desktop-darwin, .lite-desktop-win32) .design-workspace.ide-workbench-root .winc-terminal-header {
+html.lite-desktop .design-workspace.ide-workbench-root .winc-left-header,
+html.lite-desktop .design-workspace.ide-workbench-root .topbar.ide-editor-header,
+html.lite-desktop .design-workspace.ide-workbench-root .winc-terminal-header {
 	-webkit-app-region: drag;
 	app-region: drag;
 }
-html:is(.lite-desktop-darwin, .lite-desktop-win32) .design-workspace.ide-workbench-root :is(.winc-left-header, .ide-editor-header, .winc-terminal-header) :is(button, a, input, select, summary, .fp-more-actions, .winc-tab) {
+html.lite-desktop .design-workspace.ide-workbench-root :is(.winc-left-header, .ide-editor-header, .winc-terminal-header) :is(button, a, input, select, summary, .fp-more-actions, .winc-tab) {
 	-webkit-app-region: no-drag;
 	app-region: no-drag;
+}
+html.lite-desktop-win32 .design-workspace.ide-workbench-root .desktop-window-controls {
+	top: 15px;
+	left: 13px;
+}
+html.lite-desktop-linux .design-workspace.ide-workbench-root .desktop-window-controls {
+	top: 8px;
+	right: 8px;
+	z-index: 75;
+	height: var(--winc-header-h, 40px);
+	border-radius: 0 var(--r-lg) 0 0;
+	overflow: hidden;
+}
+html.lite-desktop-linux .design-workspace.ide-workbench-root .winc-terminal-header {
+	padding-right: 140px;
+}
+html.lite-desktop-linux .design-workspace.ide-workbench-root:not(.single-pane-mode) .ide-body:has(> .ide-terminal-column) .topbar.ide-editor-header {
+	padding-right: 8px;
 }
 html:is(.lite-desktop-darwin, .lite-desktop-win32) .design-workspace.ide-workbench-root .winc-left-header {
 	padding-left: 78px;

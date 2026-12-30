@@ -32,6 +32,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
 			return ipcRenderer.invoke("lite-window-action", action);
 		}
 	},
+	pickDirectory: (defaultPath) => ipcRenderer.invoke("lite-pick-directory", typeof defaultPath === "string" ? defaultPath : undefined),
 	onWindowState: (callback) => {
 		let active = true;
 		const normalize = (state) => ({

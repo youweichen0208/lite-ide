@@ -7,15 +7,22 @@ it("ignores a stale initial window-state reply after its subscriber unsubscribes
 	const listeners = new Set<(...args: unknown[]) => void>();
 	let api: {
 		getPathForFile: (file: File) => string;
+		pickDirectory: (defaultPath?: string) => Promise<string | null>;
 		onWindowState: (callback: (state: unknown) => void) => () => void;
 	};
 	const contextBridge = { exposeInMainWorld: (_name: string, value: typeof api) => { api = value; } };
 	const getPathForFile = vi.fn(() => "/tmp/drop target.md");
 	const webUtils = { getPathForFile };
+	const invokeCalls: Array<[string, unknown]> = [];
 	const ipcRenderer = {
 		on: (_channel: string, listener: (...args: unknown[]) => void) => { listeners.add(listener); },
 		removeListener: (_channel: string, listener: (...args: unknown[]) => void) => { listeners.delete(listener); },
-		invoke: (channel: string) => channel === "lite-window-state-read" ? new Promise(resolve => pending.push(resolve)) : Promise.resolve(),
+		invoke: (channel: string, arg?: unknown) => {
+			invokeCalls.push([channel, arg]);
+			if (channel === "lite-window-state-read") return new Promise(resolve => pending.push(resolve));
+			if (channel === "lite-pick-directory") return Promise.resolve("C:\\Projects\\demo");
+			return Promise.resolve();
+		},
 		send: () => {},
 	};
 	vm.runInNewContext(readFileSync(new URL("../../electron/preload.cjs", import.meta.url), "utf8"), {
@@ -25,6 +32,8 @@ it("ignores a stale initial window-state reply after its subscriber unsubscribes
 	const file = { name: "drop target.md" } as File;
 	expect(api!.getPathForFile(file)).toBe("/tmp/drop target.md");
 	expect(getPathForFile).toHaveBeenCalledWith(file);
+	expect(await api!.pickDirectory("C:\\Projects")).toBe("C:\\Projects\\demo");
+	expect(invokeCalls.at(-1)).toEqual(["lite-pick-directory", "C:\\Projects"]);
 	const first = vi.fn(), second = vi.fn();
 	const unsubscribeFirst = api!.onWindowState(first);
 	unsubscribeFirst();

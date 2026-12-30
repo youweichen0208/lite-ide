@@ -280,6 +280,11 @@ const zh = {
 	mermaidRenderFailed: "图表渲染失败，已显示原始代码",
 
 	/* left panel */
+	windowControls: "窗口控制",
+	windowMinimize: "最小化",
+	windowMaximize: "最大化",
+	windowRestore: "还原",
+	windowClose: "关闭窗口",
 	overviewReview: "审阅",
 
 	workspaceFiles: "文件",
@@ -1152,6 +1157,11 @@ const en: Record<keyof typeof zh, string> = {
 	mermaidRenderFailed: "Diagram failed to render — showing raw source",
 
 	/* left panel */
+	windowControls: "Window controls",
+	windowMinimize: "Minimize",
+	windowMaximize: "Maximize",
+	windowRestore: "Restore",
+	windowClose: "Close window",
 	overviewReview: "Review",
 
 	workspaceFiles: "Files",

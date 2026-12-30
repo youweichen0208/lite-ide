@@ -583,6 +583,82 @@ try {
 		await emptyServer?.stop();
 	}
 
+	// Verify frameless desktop window controls on Windows and Linux (Issue #1: minimize/maximize/close).
+	for (const platform of ["win32", "linux"]) {
+		const desktopPage = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+		desktopPage.on("pageerror", (err) => errors.push(`[${platform}] ${err.message}`));
+		await desktopPage.addInitScript((plat) => {
+			let maximized = false;
+			const listeners = new Set();
+			const actions = [];
+			window.__desktopActions = actions;
+			window.__pickedDirs = [];
+			window.electronAPI = {
+				platform: plat,
+				windowAction(action) {
+					actions.push(action);
+					if (action === "toggle-maximize") {
+						maximized = !maximized;
+						for (const cb of listeners) cb({ maximized, fullscreen: false, visible: true, fullscreenSettling: false });
+					}
+				},
+				async pickDirectory(defaultPath) {
+					window.__pickedDirs.push(defaultPath ?? null);
+					return null;
+				},
+				onWindowState(cb) {
+					listeners.add(cb);
+					cb({ maximized, fullscreen: false, visible: true, fullscreenSettling: false });
+					return () => listeners.delete(cb);
+				},
+			};
+		}, platform);
+		await desktopPage.goto(`http://127.0.0.1:${server.port}`, { waitUntil: "networkidle" });
+		await desktopPage.locator(".conn-dot.ok").first().waitFor({ state: "attached" });
+		const controls = desktopPage.locator(".desktop-window-controls");
+		await controls.waitFor({ state: "visible" });
+		const controlsBox = await controls.boundingBox();
+		assert(controlsBox && controlsBox.width >= 68 && controlsBox.height >= 24,
+			`${platform} desktop window controls must be visible, got ${JSON.stringify(controlsBox)}`);
+		if (platform === "win32") {
+			const toggleBox = await desktopPage.locator(".winc-left-header .project-panel-toggle").boundingBox();
+			assert(toggleBox && controlsBox.x + controlsBox.width <= toggleBox.x + 1,
+				`win32 window controls must clear sidebar toggle (right=${controlsBox.x + controlsBox.width}, toggleX=${toggleBox?.x})`);
+			const fills = await controls.locator("button").evaluateAll((btns) =>
+				btns.map((btn) => getComputedStyle(btn, "::before").backgroundColor),
+			);
+			assert.equal(fills.length, 3, "win32 must render 3 caption buttons");
+			for (const fill of fills) {
+				assert(fill && fill !== "rgba(0, 0, 0, 0)" && fill !== "transparent",
+					`win32 caption dot must have a visible fill, got ${fill}`);
+			}
+			// Direct "Add project folder" button in sidebar calls native desktop directory picker.
+			const addBtn = desktopPage.locator(".winc-workspace-row .winc-add-project-btn");
+			await addBtn.waitFor({ state: "visible" });
+			await addBtn.click();
+			await desktopPage.waitForFunction(() => window.__pickedDirs.length === 1);
+			// Collapsing the sidebar keeps the selected workspace icon visible in the 56px rail.
+			await desktopPage.locator(".winc-left-header .project-panel-toggle").click();
+			const railIconBox = await desktopPage.locator(".compact-navigation.directory-collapsed .compact-workspace-trigger .winc-ws-icon").boundingBox();
+			assert(railIconBox && railIconBox.width >= 18 && railIconBox.height >= 18,
+				`Collapsed 56px rail must keep workspace icon visible, got ${JSON.stringify(railIconBox)}`);
+			await desktopPage.locator(".ide-topbar .project-panel-toggle").click();
+		} else {
+			assert(controlsBox.x + controlsBox.width <= 1440, `linux window controls must fit inside viewport`);
+		}
+		await controls.locator(".desktop-window-minimize").click();
+		const zoomBtn = controls.locator(".desktop-window-zoom");
+		assert.equal(await zoomBtn.getAttribute("aria-pressed"), "false");
+		await zoomBtn.click();
+		assert.equal(await zoomBtn.getAttribute("aria-pressed"), "true");
+		await zoomBtn.click();
+		assert.equal(await zoomBtn.getAttribute("aria-pressed"), "false");
+		await controls.locator(".desktop-window-close").click();
+		const recorded = await desktopPage.evaluate(() => window.__desktopActions);
+		assert.deepEqual(recorded, ["minimize", "toggle-maximize", "toggle-maximize", "close"]);
+		await desktopPage.close();
+	}
+
 	assert.deepEqual(errors, [], `Unexpected page errors: ${errors.join("; ")}`);
 	console.log("PASS pure IDE workbench: IDEA file tree, 56px rail, inline Markdown, CodeMirror 6, Snowy Terminal PTY, Review, Settings, responsive layout");
 } finally {

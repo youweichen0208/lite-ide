@@ -22,6 +22,7 @@ import type {
 	ClientMessage,
 } from "../types";
 import { projectDisplayName, workspaceProjects, selectedProjectWorkspace, selectProjectWorkspace, PROJECT_WORKSPACE_SELECTION_EVENT } from "../project-workspaces";
+import { desktopAPI } from "../desktop";
 import { useDialogFocus } from "../use-dialog-focus";
 import { randomUuid } from "../uuid";
 import { FolderPickerModal } from "./FolderPickerModal";
@@ -30,6 +31,12 @@ import type { ConnStatus } from "../use-workbench";
 import { useI18n } from "../i18n";
 import { WorkspaceBook } from "./WorkspaceBook";
 import { SideSearchPanel } from "./SideSearchPanel";
+
+function sameProjectPath(a: string, b: string): boolean {
+	if (a === b) return true;
+	const isWin = /^[A-Za-z]:[\\/]/.test(a) || /^\\\\/.test(a);
+	return isWin && a.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase() === b.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+}
 
 function WorkspaceStart({ project = false, disabled, onClick }: { project?: boolean; disabled: boolean; onClick: () => void }) {
 	const { t } = useI18n();
@@ -200,7 +207,8 @@ export const LeftPanel = memo(function LeftPanel({
 		autoSyncedCwdRef.current = "";
 		const target = groups.find((g) => g.id === id);
 		if (target) {
-			const path = target.paths.includes(cwd) ? cwd : target.paths[0] ?? cwd;
+			const matched = target.paths.find((p) => sameProjectPath(p, cwd));
+			const path = matched ?? target.paths[0] ?? cwd;
 			send({ type: "set_cwd", path, source: "ui", workspaceRoot: target.root });
 		}
 	};
@@ -208,8 +216,9 @@ export const LeftPanel = memo(function LeftPanel({
 	const autoSyncedCwdRef = useRef("");
 	useEffect(() => {
 		if (!ready || status !== "open" || !selectedGroup?.root) return;
-		const targetPath = selectedGroup.paths.includes(cwd) ? cwd : selectedGroup.paths[0] ?? cwd;
-		if (workspaceRoot === selectedGroup.root && (selectedGroup.paths.length === 0 || selectedGroup.paths.includes(cwd))) {
+		const matched = selectedGroup.paths.find((p) => sameProjectPath(p, cwd));
+		const targetPath = matched ?? selectedGroup.paths[0] ?? cwd;
+		if (workspaceRoot === selectedGroup.root && (selectedGroup.paths.length === 0 || !!matched)) {
 			autoSyncedCwdRef.current = "";
 			return;
 		}
@@ -225,6 +234,19 @@ export const LeftPanel = memo(function LeftPanel({
 		setWorkspaceError("");
 		setWorkspacePending({ requestId, kind: action.kind, path: "path" in action ? action.path : undefined });
 		send({ type: "project_workspace_action", revision: projectWorkspaces.revision, requestId, action });
+	};
+
+	const openAddProject = () => {
+		if (workspaceBusy || !selectedGroup) return;
+		const groupId = selectedGroup.id;
+		const initialPath = cwd || selectedGroup.paths[0];
+		if (desktopAPI?.pickDirectory) {
+			void desktopAPI.pickDirectory(initialPath).then((picked) => {
+				if (picked) changeWorkspace({ kind: "add", id: groupId, path: picked });
+			}).catch(() => setPicking(true));
+			return;
+		}
+		setPicking(true);
 	};
 
 	useEffect(() => {
@@ -290,7 +312,7 @@ export const LeftPanel = memo(function LeftPanel({
 
 	const projectName = (path: string) => projectDisplayName(path, selectedGroup, t("rootDir"));
 	const sortedProjects = workspaceProjects(projects, projectWorkspaces, selectedGroup?.id ?? "", "").sort((a, b) =>
-		Number(b.path === cwd) - Number(a.path === cwd) || a.path.localeCompare(b.path),
+		Number(sameProjectPath(b.path, cwd)) - Number(sameProjectPath(a.path, cwd)) || a.path.localeCompare(b.path),
 	);
 
 	const hasActiveWorkspaceProjects = !!selectedGroup && sortedProjects.length > 0;
@@ -352,7 +374,7 @@ export const LeftPanel = memo(function LeftPanel({
 					{selectedGroup && <button type="button" disabled={workspaceBusy} onClick={() => {
 						switcherButton.current?.focus();
 						setWorkspaceOpen(false);
-						setPicking(true);
+						openAddProject();
 					}}>
 						<LuFolderPlus aria-hidden="true" />{t("workspaceAddFolder")}
 					</button>}
@@ -418,6 +440,18 @@ export const LeftPanel = memo(function LeftPanel({
 				)}
 				<div className="workspace-actions winc-workspace-row" role="group" aria-label={t("quickActions")}>
 					{workspaceSwitcherNode}
+					{!directoryCollapsed && selectedGroup && (
+						<button
+							type="button"
+							className="tree-menu-trigger winc-add-project-btn"
+							aria-label={t("workspaceAddFolder")}
+							title={t("workspaceAddFolder")}
+							disabled={workspaceBusy}
+							onClick={openAddProject}
+						>
+							<LuFolderPlus aria-hidden="true" />
+						</button>
+					)}
 					{!directoryCollapsed && hasActiveWorkspaceProjects && <div ref={setTreeToolbarHost} className="winc-tree-toolbar-host" />}
 				</div>
 				{workspaceError && <p className="workspace-group-error" role="alert">{workspaceError}</p>}
@@ -449,12 +483,12 @@ export const LeftPanel = memo(function LeftPanel({
 					)}
 					{selectedGroup && sortedProjects.length === 0 && (
 						<div className="workspace-directory winc-empty-directory">
-							<WorkspaceStart project disabled={workspaceBusy} onClick={() => setPicking(true)} />
+							<WorkspaceStart project disabled={workspaceBusy} onClick={openAddProject} />
 						</div>
 					)}
 					{hasActiveWorkspaceProjects && <div className="sidebar-files-section">
 						{renderFilesSection(sortedProjects.map((p) => {
-							const isActive = cwd === p.path;
+							const isActive = sameProjectPath(cwd, p.path);
 							return {
 								path: p.path,
 								name: projectName(p.path),

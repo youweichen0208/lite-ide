@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { FiChevronsUp, FiEye, FiEyeOff, FiChevronRight, FiFilePlus, FiMoreHorizontal, FiRefreshCw } from "react-icons/fi";
+import { FiChevronsUp, FiChevronRight, FiFilePlus, FiMoreHorizontal, FiRefreshCw } from "react-icons/fi";
 import type { ClientMessage, FileEntry, FileListing, ScmFileEntry, ServerMessage } from "../types";
 import { useT } from "../i18n";
 import { workspaceFilePath } from "../workspace-file-path";
@@ -256,8 +256,6 @@ export const FilesPanel = memo(function FilesPanel({
 				onClick={refreshFiles}><FiRefreshCw /></button>
 			<button type="button" className="tree-menu-trigger" aria-label={t("collapseAllFolders")} title={t("collapseAllFolders")}
 				onClick={collapseAll}><FiChevronsUp /></button>
-			<button type="button" className={`tree-menu-trigger${showHidden ? " active" : ""}`} aria-label={t("showHiddenFiles")} title={t("showHiddenFiles")}
-				aria-pressed={showHidden} onClick={() => setShowHidden(value => !value)}>{showHidden ? <FiEye /> : <FiEyeOff />}</button>
 			<div className="tree-controls" ref={controlsRef}>
 				<button type="button" className="tree-menu-trigger" aria-label={t("more")} title={t("more")} aria-expanded={controlsOpen}
 					onClick={() => setControlsOpen(value => !value)}><FiMoreHorizontal /></button>

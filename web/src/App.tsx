@@ -13,6 +13,7 @@ import { FilePreviewContent, type FileNavigationGuard, type PreviewFile } from "
 import type { ReferencesState } from "./components/ReferencesPanel";
 import type { PythonRunRequest } from "./components/PythonRunPanel";
 import { SnowyTerminalPane } from "./components/SnowyTerminalPane";
+import { DesktopWindowControls } from "./components/DesktopWindowControls";
 import { FooterBar } from "./components/FooterBar";
 import { FluidDrawer } from "./components/FluidDrawer";
 import { EMPTY_NAV_HISTORY, pushNavigation, stepNavigation, type CodeNavHistoryState, type CodeNavTarget } from "./code-navigation";
@@ -350,7 +351,7 @@ function WorkbenchInner({ workbench, send, dismissNotice, pushNotice, terminal, 
 		const onOpenToolFile = (event: Event) => {
 			const detail = (event as CustomEvent<{ path?: string; line?: number }>).detail;
 			if (!detail?.path) return;
-			const name = detail.path.split("/").at(-1) || detail.path;
+			const name = detail.path.split(/[\\/]/).at(-1) || detail.path;
 			openPreview(detail.path, name, detail.line);
 		};
 		window.addEventListener("lite-ide:open-tool-file", onOpenToolFile);
@@ -502,6 +503,7 @@ function WorkbenchInner({ workbench, send, dismissNotice, pushNotice, terminal, 
 			)}
 
 			<WinterWorkbenchSnow />
+			<DesktopWindowControls />
 
 			<div className="ide-shell">
 				<FluidDrawer

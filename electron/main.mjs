@@ -365,7 +365,7 @@ function createWindow() {
 		x: area.x + Math.floor((area.width - width) / 2),
 		y: area.y + Math.floor((area.height - height) / 2),
 	}));
-	wireAppWindow(mainWindow, { hideOnClose: true });
+	wireAppWindow(mainWindow, { hideOnClose: process.platform === "darwin" });
 	mainWindow.loadURL(desktopWindowUrl(serverPort, serverToken));
 
 	mainWindow.once("ready-to-show", () => {
@@ -418,6 +418,19 @@ ipcMain.handle("lite-window-state-read", (event) => {
 	const win = windowOf(event);
 	if (!win || win.isDestroyed()) return null;
 	return windowState(win);
+});
+
+ipcMain.handle("lite-pick-directory", async (event, defaultPath) => {
+	const win = windowOf(event);
+	if (!win || win.isDestroyed() || event.senderFrame !== win.webContents.mainFrame) return null;
+	const startDir = typeof defaultPath === "string" && defaultPath.trim() && existsSync(defaultPath.trim())
+		? defaultPath.trim()
+		: undefined;
+	const result = await dialog.showOpenDialog(win, {
+		...(startDir ? { defaultPath: startDir } : {}),
+		properties: ["openDirectory"],
+	});
+	return result.canceled ? null : (result.filePaths[0] ?? null);
 });
 
 function windowState(win) {
@@ -529,6 +542,7 @@ function createTray() {
 // ── Menu ──
 
 function createAppMenu() {
+	const isMac = process.platform === "darwin";
 	const template = [
 		{
 			label: "Lite IDE",
@@ -544,10 +558,12 @@ function createAppMenu() {
 						});
 					},
 				},
-				{ type: "separator" },
-				{ role: "hide" },
-				{ role: "hideOthers" },
-				{ role: "unhide" },
+				...(isMac ? [
+					{ type: "separator" },
+					{ role: "hide" },
+					{ role: "hideOthers" },
+					{ role: "unhide" },
+				] : []),
 				{ type: "separator" },
 				{
 					label: "退出",
@@ -574,7 +590,10 @@ function createAppMenu() {
 		{
 			label: "视图",
 			submenu: [
-				{ role: "reload" },
+				// Keep Ctrl+R free on Windows/Linux for in-editor Run Python; use F5 to reload.
+				isMac
+					? { role: "reload" }
+					: { label: "重新加载", accelerator: "F5", click: (_item, win) => win?.webContents.reload() },
 				{ role: "forceReload" },
 				{ role: "toggleDevTools" },
 				{ type: "separator" },

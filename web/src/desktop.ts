@@ -21,6 +21,7 @@ export interface DesktopAPI {
 	appUpdate?: (action: "read" | "check" | "update" | "install") => Promise<AppUpdateState>;
 	onAppUpdate?: (callback: (state: AppUpdateState) => void) => () => void;
 	windowAction: (action: "minimize" | "toggle-maximize" | "close") => void;
+	pickDirectory?: (defaultPath?: string) => Promise<string | null>;
 	onWindowState: (callback: (state: DesktopWindowState) => void) => () => void;
 }
 

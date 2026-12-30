@@ -136,11 +136,43 @@ try {
 		assert(overflow <= 1, `Desktop horizontal overflow at scale ${scale}: ${overflow}`);
 
 		if (process.platform === "darwin") {
+			assert.equal(await page.locator(".desktop-window-controls").count(), 0, "macOS uses native traffic lights instead of custom controls");
 			const clearanceTarget = innerWidth >= 1180
 				? page.locator(".winc-left-header .project-panel-toggle")
 				: page.locator(".ide-topbar .project-panel-toggle");
 			const box = await clearanceTarget.boundingBox();
 			assert(box && box.x >= 80, `macOS traffic-light clearance failed (innerWidth=${innerWidth}): x=${box?.x}`);
+		} else {
+			const controls = page.locator(".desktop-window-controls");
+			await controls.waitFor({ state: "visible" });
+			const controlsBox = await controls.boundingBox();
+			assert(controlsBox && controlsBox.width >= 68 && controlsBox.height >= 24, `Desktop window controls missing or collapsed: ${JSON.stringify(controlsBox)}`);
+			for (const selector of [".desktop-window-close", ".desktop-window-minimize", ".desktop-window-zoom"]) {
+				const btn = controls.locator(selector);
+				await btn.waitFor({ state: "visible" });
+				const btnBox = await btn.boundingBox();
+				assert(btnBox && btnBox.width >= 20 && btnBox.height >= 24, `Window control button ${selector} missing: ${JSON.stringify(btnBox)}`);
+			}
+			if (process.platform === "win32") {
+				const clearanceTarget = innerWidth >= 1180
+					? page.locator(".winc-left-header .project-panel-toggle")
+					: page.locator(".ide-topbar .project-panel-toggle");
+				const toggleBox = await clearanceTarget.boundingBox();
+				assert(toggleBox && controlsBox.x + controlsBox.width <= toggleBox.x + 1,
+					`Windows window controls overlap sidebar toggle (controlsRight=${controlsBox.x + controlsBox.width}, toggleX=${toggleBox?.x})`);
+				const zoomBtn = controls.locator(".desktop-window-zoom");
+				const beforePressed = await zoomBtn.getAttribute("aria-pressed");
+				await zoomBtn.click();
+				await page.waitForFunction(
+					prev => document.querySelector(".desktop-window-zoom")?.getAttribute("aria-pressed") !== prev,
+					beforePressed,
+				);
+				await zoomBtn.click();
+				await page.waitForFunction(
+					expected => document.querySelector(".desktop-window-zoom")?.getAttribute("aria-pressed") === expected,
+					beforePressed,
+				);
+			}
 		}
 
 		for (const theme of ["warm", "graphite"]) {
