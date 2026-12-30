@@ -94,6 +94,7 @@ type Action =
 	| { kind: "notice_dismiss"; id: number }
 	| { kind: "notice_push"; level: "info" | "warning" | "error"; text: string }
 	| { kind: "term_create"; meta: TerminalMeta }
+	| { kind: "term_resize"; id: string; workspaceId?: string; cols: number; rows: number }
 	| { kind: "term_close"; id: string };
 
 let nextNoticeId = 1;
@@ -115,6 +116,17 @@ function reducer(s: WorkbenchState, action: Action): WorkbenchState {
 			const exists = s.terminals.some((t) => t.id === action.meta.id && t.workspaceId === action.meta.workspaceId);
 			if (exists) return s;
 			return { ...s, terminals: [...s.terminals, action.meta] };
+		}
+
+		case "term_resize": {
+			let changed = false;
+			const terminals = s.terminals.map((t) => {
+				if (t.id !== action.id || (action.workspaceId && t.workspaceId !== action.workspaceId)) return t;
+				if (t.cols === action.cols && t.rows === action.rows) return t;
+				changed = true;
+				return { ...t, cols: action.cols, rows: action.rows };
+			});
+			return changed ? { ...s, terminals } : s;
 		}
 
 		case "term_close":
@@ -227,6 +239,9 @@ export function useWorkbench() {
 	const send = useCallback((msg: ClientMessage): boolean => {
 		const ws = wsRef.current;
 		if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+		if (msg.type === "terminal_resize") {
+			dispatch({ kind: "term_resize", id: msg.terminalId, workspaceId: msg.workspaceId, cols: msg.cols, rows: msg.rows });
+		}
 		ws.send(JSON.stringify(msg));
 		return true;
 	}, []);

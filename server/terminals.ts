@@ -919,11 +919,13 @@ export class TerminalManager {
 		try {
 			const nextCols = Math.max(2, Math.floor(cols) || 80);
 			const nextRows = Math.max(2, Math.floor(rows) || 24);
+			const changed = entry.cols !== nextCols || entry.rows !== nextRows;
 			entry.pty.resize(nextCols, nextRows);
 			entry.screen.resize(nextCols, nextRows);
 			// Remember the size so an in-place restart spawns at the same dims.
 			entry.cols = nextCols;
 			entry.rows = nextRows;
+			if (changed) this.emitList();
 		} catch {
 			// PTY already gone — nothing to do.
 		}
