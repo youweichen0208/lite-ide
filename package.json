@@ -1,6 +1,6 @@
 {
   "name": "@youweichen/lite-ide",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Lightweight Web & Electron IDE workbench with IDEA Islands layout, tsgo/Pyright LSP, Python runner, Git review and PTY terminal",
   "license": "MIT",
   "author": {
