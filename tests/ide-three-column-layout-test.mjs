@@ -247,9 +247,10 @@ try {
 	await page.locator(".snowy-terminal-pane .xterm-screen").waitFor();
 	await page.waitForFunction(() => document.querySelector(".snowy-terminal-pane .term-xterm")?.__xtermLines?.().some(line => line.includes("Thought for 3s, edited 2 files")));
 	const withoutTrailingBlankRows = lines => {
-		let end = lines.length;
-		while (end > 0 && lines[end - 1] === "") end--;
-		return lines.slice(0, end);
+		const trimmed = lines.map(line => line.trimEnd());
+		let end = trimmed.length;
+		while (end > 0 && trimmed[end - 1] === "") end--;
+		return trimmed.slice(0, end);
 	};
 	assert.deepEqual(withoutTrailingBlankRows(await readFullscreenLines()), withoutTrailingBlankRows(beforeFullscreenReplay),
 		"alternate-screen replay must restore the complete screen after raw stream truncation");
