@@ -20,7 +20,7 @@ Lite IDE（`@youweichen/lite-ide`）是纯轻量 IDE 工作台（Web + Electron 
 - **界面、桌面端、Workspace 隔离与终端**：
   - 视觉基准为 IDEA Islands（`#ebedf0` 外框 + `#ffffff` 三浮岛 + 对称 `8px` 间距 + `40px` Web / `46px` macOS 顶栏 + 顶栏按钮统一 `28px` 基线），`web/src/styles.css` 仅用设计令牌（过 `npm run check:design`），文案同步 `web/src/i18n.tsx` 中英文。
   - `.ide-workbench-root > .notices` 必须保持底部居中 `position: fixed` 浮层，绝不占顶部文档流挤压 macOS 红绿灯（`x:18..70, y:17..29`）。
-  - Workspace 严格隔离：`FilesPanel` 在已选 Workspace 下只渲染该 Workspace 成员，不混入外部 `cwd`；`LeftPanel` 启动/删项目后自动 `set_cwd` 对齐首个成员；`server/workbench-client.ts` 静默忽略已切走 `workspaceId` 的过期 `terminal_create`。终端从 `server/workspace-roots.ts` 维护的真实 Workspace 根目录启动，根目录同步成员项目链接并自动创建默认 `AGENTS.md`；旧 Workspace 下次准备时补齐，已有文件不覆盖，删除 Workspace 不删除该文件；同组切换项目复用终端，链接解析后的项目路径仍须通过 `TerminalManager.allowedRoots` 校验。
+  - Workspace 严格隔离：`FilesPanel` 在已选 Workspace 下只渲染该 Workspace 成员，不混入外部 `cwd`；`LeftPanel` 启动/删项目后自动 `set_cwd` 对齐首个成员；`server/workbench-client.ts` 静默忽略已切走 `workspaceId` 的过期 `terminal_create`。终端从 `server/workspace-roots.ts` 维护的真实 Workspace 根目录启动，根目录同步成员项目链接并自动创建默认 `AGENTS.md`；旧 Workspace 下次准备时补齐（未手改的历史默认模板自动升级，用户自定义文件保留不覆盖），删除 Workspace 不删除该文件；同组切换项目复用终端，链接解析后的项目路径仍须通过 `TerminalManager.allowedRoots` 校验。
   - **生产终端防假死**：`web/vite.config.ts` **必须保留** `fixXtermDecrqmEnum()` 插件，防止 Rollup 裁剪 `@xterm/xterm` `requestMode` 导致 DECRQM TUI 假死。
 
 ## 按改动查入口

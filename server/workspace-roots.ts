@@ -4,6 +4,7 @@ import {
 	type Stats,
 	mkdirSync,
 	readdirSync,
+	readFileSync,
 	realpathSync,
 	renameSync,
 	rmSync,
@@ -14,7 +15,8 @@ import {
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { ProjectWorkspace } from "./protocol.js";
-import { WORKSPACE_AGENTS_TEMPLATE } from "./workspace-agents-template.js";
+import { writeFileAtomic } from "./private-file.js";
+import { isLegacyDefaultWorkspaceAgents, WORKSPACE_AGENTS_TEMPLATE } from "./workspace-agents-template.js";
 
 /** A real, per-user directory containing links to a Workspace's member projects. */
 export class WorkspaceRootStore {
@@ -30,11 +32,7 @@ export class WorkspaceRootStore {
 			}
 		}
 		mkdirSync(root, { recursive: true, mode: 0o700 });
-		try {
-			writeFileSync(join(root, "AGENTS.md"), WORKSPACE_AGENTS_TEMPLATE, { encoding: "utf8", flag: "wx" });
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-		}
+		syncWorkspaceAgentsFile(join(root, "AGENTS.md"));
 		const linked = new Map<string, string>();
 		for (const entry of readdirSync(root, { withFileTypes: true })) {
 			if (!entry.isSymbolicLink()) continue;
@@ -80,6 +78,20 @@ export class WorkspaceRootStore {
 		if (group.root && dirname(resolve(group.root)) === resolve(this.rootsDir)) return group.root;
 		return join(this.rootsDir, safeName(group.name));
 	}
+}
+
+function syncWorkspaceAgentsFile(agentsPath: string): void {
+	try {
+		writeFileSync(agentsPath, WORKSPACE_AGENTS_TEMPLATE, { encoding: "utf8", flag: "wx" });
+		return;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+	}
+	const st = lstatIfPresent(agentsPath);
+	if (!st?.isFile()) return;
+	const existing = readFileSync(agentsPath, "utf8");
+	if (existing === WORKSPACE_AGENTS_TEMPLATE || !isLegacyDefaultWorkspaceAgents(existing)) return;
+	writeFileAtomic(agentsPath, WORKSPACE_AGENTS_TEMPLATE, { keepExistingMode: true });
 }
 
 function lstatIfPresent(path: string) {
