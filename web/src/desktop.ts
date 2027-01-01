@@ -16,6 +16,7 @@ export interface DesktopWindowState {
 export interface DesktopAPI {
 	platform: string;
 	getPathForFile?: (file: File) => string;
+	onFileDrop?: (callback: (payload: { paths: string[]; x: number; y: number }) => void) => () => void;
 	onBeforeClose?: (callback: () => Promise<boolean>) => () => void;
 	clientId?: string;
 	appUpdate?: (action: "read" | "check" | "update" | "install") => Promise<AppUpdateState>;
@@ -28,10 +29,11 @@ export interface DesktopAPI {
 declare global {
 	interface Window {
 		electronAPI?: DesktopAPI;
+		liteTauriAPI?: DesktopAPI;
 	}
 }
 
-export const desktopAPI = window.electronAPI;
+export const desktopAPI = window.electronAPI ?? window.liteTauriAPI;
 
 const windowSaves = new Set<() => Promise<boolean>>();
 export function registerWindowSave(save: () => Promise<boolean>) {

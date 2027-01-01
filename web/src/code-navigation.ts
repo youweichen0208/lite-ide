@@ -44,12 +44,13 @@ export function pushNavigation(
 	state: CodeNavHistoryState,
 	origin: CodeNavTarget | null,
 	destination: CodeNavTarget,
+	options?: { replaceSameFileOrigin?: boolean },
 ): CodeNavHistoryState {
 	let entries = state.index >= 0 ? state.entries.slice(0, state.index + 1) : [];
 	if (origin) {
 		const tail = entries[entries.length - 1];
-		if (tail && sameFile(tail, origin) && tail.line === 1 && tail.col === 1) {
-			// Replace initial file-open placeholder (line 1, col 1) with the actual jump origin line.
+		if (tail && sameFile(tail, origin) && (options?.replaceSameFileOrigin || (tail.line === 1 && tail.col === 1))) {
+			// Replace the current file entry in place so switching files doesn't leave duplicate stops.
 			entries[entries.length - 1] = origin;
 		} else if (!tail || !sameTarget(tail, origin)) {
 			entries.push(origin);

@@ -345,6 +345,19 @@ export async function languageWorkspaceSymbols(params: {
 	}, params.signal);
 }
 
+export async function languageFormatDocument(params: {
+	cwd: string;
+	path: string;
+	text: string;
+	signal?: AbortSignal;
+}): Promise<ClientLanguageResult<{ formatted: boolean; text: string }>> {
+	return postLanguage<{ formatted: boolean; text: string }>("/api/language/format", {
+		cwd: params.cwd,
+		path: params.path,
+		text: params.text,
+	}, params.signal);
+}
+
 export async function languageExternalDocument(
 	cwd: string,
 	token: string,

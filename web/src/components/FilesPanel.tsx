@@ -1,11 +1,10 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { FiChevronsUp, FiChevronRight, FiFilePlus, FiMoreHorizontal, FiRefreshCw } from "react-icons/fi";
+import { FiChevronRight, FiFilePlus, FiRefreshCw } from "react-icons/fi";
 import type { ClientMessage, FileEntry, FileListing, ScmFileEntry, ServerMessage } from "../types";
 import { useT } from "../i18n";
 import { workspaceFilePath } from "../workspace-file-path";
 import { CreateFileForm } from "./CreateFileForm";
-import { FileReview } from "./FileReview";
 import { FileTreeIcon, FolderTreeIcon, isExcludedFolderName } from "./FileTreeIcon";
 
 export interface WorkspaceTreeProject {
@@ -40,15 +39,12 @@ export interface FilesPanelProps {
 }
 
 export const FilesPanel = memo(function FilesPanel({
-	onReview,
 	selectedPath,
-	onSearchFiles,
 	active,
 	files,
 	fileChanged,
 	fileResult,
 	changed,
-	notRepo,
 	cwd,
 	workspaceRoot,
 	send,
@@ -83,22 +79,6 @@ export const FilesPanel = memo(function FilesPanel({
 		}
 		return { fileBadges: filesMap, folderBadges: foldersMap };
 	}, [changed]);
-	const [showHidden, setShowHidden] = useState(true);
-	const [controlsOpen, setControlsOpen] = useState(false);
-	const controlsRef = useRef<HTMLDivElement>(null);
-	useEffect(() => {
-		if (!controlsOpen) return;
-		const closeOutside = (event: PointerEvent) => { if (!controlsRef.current?.contains(event.target as Node)) setControlsOpen(false); };
-		const closeEscape = (event: KeyboardEvent) => {
-			if (event.key !== "Escape") return;
-			event.preventDefault();
-			setControlsOpen(false);
-			if (controlsRef.current?.contains(document.activeElement)) controlsRef.current.querySelector("button")?.focus();
-		};
-		document.addEventListener("pointerdown", closeOutside, true);
-		document.addEventListener("keydown", closeEscape);
-		return () => { document.removeEventListener("pointerdown", closeOutside, true); document.removeEventListener("keydown", closeEscape); };
-	}, [controlsOpen]);
 
 	const owner = useRef(cwd);
 	const seenFiles = useRef<FileListing | null>(null);
@@ -157,7 +137,6 @@ export const FilesPanel = memo(function FilesPanel({
 		if (!active || !revealPath) return;
 		const parts = revealPath.split("/");
 		setRootOpen(true);
-		if (parts.some(part => part.startsWith("."))) setShowHidden(true);
 		const parents = parts.slice(0, -1).map((_, index) => parts.slice(0, index + 1).join("/"));
 		const missing = parents.filter(path => !expandedRef.current.has(path));
 		if (!missing.length) return;
@@ -181,10 +160,6 @@ export const FilesPanel = memo(function FilesPanel({
 		for (const path of expandedRef.current) request(path);
 	};
 
-	const collapseAll = () => {
-		setExpanded(new Set());
-	};
-
 	const toggle = (path: string) => {
 		setExpanded((previous) => {
 			const next = new Set(previous);
@@ -200,7 +175,6 @@ export const FilesPanel = memo(function FilesPanel({
 		const open = expanded.has(entry.path);
 		const changeKind = dir ? undefined : fileBadges.get(entry.path);
 		const folderChangeKind = dir ? folderBadges.get(entry.path) : undefined;
-		if (!showHidden && entry.name.startsWith(".")) return null;
 		const isCurrent = entryCwd === cwd
 			? entry.path === currentPath
 			: entry.path === selectedPath || (selection?.cwd === entryCwd && selection.path === entry.path);
@@ -249,23 +223,11 @@ export const FilesPanel = memo(function FilesPanel({
 	}, [workspaceProjects, cwd, fallbackRootName]);
 
 	const toolbarActions = (
-		<div className={`tree-root-actions winc-tree-actions${controlsOpen || creating ? " is-open" : ""}`}>
+		<div className={`tree-root-actions winc-tree-actions${creating ? " is-open" : ""}`}>
 			<button type="button" className="tree-menu-trigger" aria-label={t("newWorkspaceFile")} title={t("newWorkspaceFile")}
 				disabled={!cwd} onClick={() => setCreating(value => !value)}><FiFilePlus /></button>
 			<button type="button" className="tree-menu-trigger" aria-label={t("refreshWorkspaceFiles")} title={t("refreshWorkspaceFiles")}
 				onClick={refreshFiles}><FiRefreshCw /></button>
-			<button type="button" className="tree-menu-trigger" aria-label={t("collapseAllFolders")} title={t("collapseAllFolders")}
-				onClick={collapseAll}><FiChevronsUp /></button>
-			<div className="tree-controls" ref={controlsRef}>
-				<button type="button" className="tree-menu-trigger" aria-label={t("more")} title={t("more")} aria-expanded={controlsOpen}
-					onClick={() => setControlsOpen(value => !value)}><FiMoreHorizontal /></button>
-				{controlsOpen && <div className="tree-controls-menu">
-					{onReview && <FileReview notRepo={notRepo} onOpen={() => { setControlsOpen(false); onReview(); }} />}
-					<button type="button" className="tree-hidden-toggle" role="switch" aria-checked={showHidden} onClick={() => setShowHidden(value => !value)}>
-						<span>{t("showHiddenFiles")}</span><span className="tree-switch-track" />
-					</button>
-				</div>}
-			</div>
 		</div>
 	);
 

@@ -1,11 +1,10 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { FiCornerDownLeft, FiPlay, FiSquare, FiTerminal, FiTrash2, FiX } from "react-icons/fi";
+import { FiPlay, FiSquare, FiTrash2, FiX } from "react-icons/fi";
 import { useT } from "../i18n";
 import {
 	fetchPythonInterpreters,
 	parsePythonTracebackLine,
 	selectPythonInterpreter,
-	sendPythonStdin,
 	stopPythonRun,
 	streamPythonRun,
 	type PythonInterpreterInfo,
@@ -35,7 +34,6 @@ export const PythonRunPanel = memo(function PythonRunPanel({
 	cwd,
 	request,
 	onJumpToFile,
-	onRunInTerminal,
 	onClose,
 }: {
 	cwd: string;
@@ -48,7 +46,6 @@ export const PythonRunPanel = memo(function PythonRunPanel({
 	const [interpreters, setInterpreters] = useState<PythonInterpreterInfo[]>([]);
 	const [selectedInterpreter, setSelectedInterpreter] = useState<string>("");
 	const [running, setRunning] = useState(false);
-	const [runId, setRunId] = useState<string | null>(null);
 	const [commandLine, setCommandLine] = useState<string>("");
 	const [chunks, setChunks] = useState<OutputChunk[]>([]);
 	const [exitInfo, setExitInfo] = useState<ExitSummary | null>(null);
@@ -56,10 +53,6 @@ export const PythonRunPanel = memo(function PythonRunPanel({
 	const [truncated, setTruncated] = useState(false);
 	const [stdinOpen, setStdinOpen] = useState(false);
 	const [stdinByFile, setStdinByFile] = useState<Record<string, string>>({});
-	const [interactiveMode, setInteractiveMode] = useState(false);
-	const [noTimeout, setNoTimeout] = useState(false);
-	const [liveInput, setLiveInput] = useState("");
-	const [stdinClosed, setStdinClosed] = useState(true);
 
 	const abortRef = useRef<AbortController | null>(null);
 	const runIdRef = useRef<string | null>(null);
@@ -69,10 +62,6 @@ export const PythonRunPanel = memo(function PythonRunPanel({
 	stdinRef.current = stdinByFile;
 	const selectedInterpRef = useRef<string>(selectedInterpreter);
 	selectedInterpRef.current = selectedInterpreter;
-	const noTimeoutRef = useRef<boolean>(noTimeout);
-	noTimeoutRef.current = noTimeout;
-	const interactiveRef = useRef<boolean>(interactiveMode);
-	interactiveRef.current = interactiveMode;
 
 	const currentStdin = stdinByFile[request.path] ?? "";
 
@@ -101,17 +90,13 @@ export const PythonRunPanel = memo(function PythonRunPanel({
 		const ac = new AbortController();
 		abortRef.current = ac;
 		setRunning(true);
-		setRunId(null);
 		setChunks([]);
 		setExitInfo(null);
 		setErrorMsg("");
 		setTruncated(false);
-		setLiveInput("");
 
 		const batchStdin = stdinRef.current[targetPath] ?? "";
 		const hasBatchStdin = batchStdin.length > 0;
-		const closeStdin = hasBatchStdin || !interactiveRef.current;
-		setStdinClosed(closeStdin);
 
 		try {
 			await streamPythonRun(
@@ -120,14 +105,13 @@ export const PythonRunPanel = memo(function PythonRunPanel({
 					path: targetPath,
 					interpreterPath: selectedInterpRef.current || undefined,
 					stdin: hasBatchStdin ? batchStdin : undefined,
-					closeStdin,
-					timeoutMs: noTimeoutRef.current ? 0 : 30_000,
+					closeStdin: true,
+					timeoutMs: 30_000,
 				},
 				(event) => {
 					if (ac.signal.aborted) return;
 					if (event.type === "start") {
 						runIdRef.current = event.runId;
-						setRunId(event.runId);
 						setCommandLine(event.command);
 						if (!selectedInterpRef.current && event.interpreter.path) {
 							setSelectedInterpreter(event.interpreter.path);
@@ -148,9 +132,7 @@ export const PythonRunPanel = memo(function PythonRunPanel({
 						setTruncated(true);
 					} else if (event.type === "exit") {
 						runIdRef.current = null;
-						setRunId(null);
 						setRunning(false);
-						setStdinClosed(true);
 						setExitInfo({
 							code: event.code,
 							signal: event.signal,
@@ -160,9 +142,7 @@ export const PythonRunPanel = memo(function PythonRunPanel({
 						});
 					} else if (event.type === "error") {
 						runIdRef.current = null;
-						setRunId(null);
 						setRunning(false);
-						setStdinClosed(true);
 						setErrorMsg(event.message);
 					}
 				},
@@ -176,9 +156,7 @@ export const PythonRunPanel = memo(function PythonRunPanel({
 			if (abortRef.current === ac) {
 				abortRef.current = null;
 				runIdRef.current = null;
-				setRunId(null);
 				setRunning(false);
-				setStdinClosed(true);
 			}
 		}
 	}, [cwd]);
@@ -209,25 +187,6 @@ export const PythonRunPanel = memo(function PythonRunPanel({
 		setSelectedInterpreter(nextPath);
 		selectedInterpRef.current = nextPath;
 		void selectPythonInterpreter(cwd, nextPath || null);
-	};
-
-	const handleSendLiveStdin = async (eof = false) => {
-		if (!runIdRef.current) return;
-		const payload = eof ? "" : `${liveInput}\n`;
-		if (!eof) {
-			setChunks((prev) => [...prev, { id: ++chunkSeqRef.current, stream: "meta", text: `› ${liveInput}\n` }]);
-			setLiveInput("");
-		}
-		const ok = await sendPythonStdin(cwd, runIdRef.current, payload, eof);
-		if (eof && ok) setStdinClosed(true);
-	};
-
-	const handleRunInRightTerminal = () => {
-		if (!onRunInTerminal) return;
-		const interp = selectedInterpreter || "python3";
-		const quotedExe = /\s/.test(interp) ? `"${interp}"` : interp;
-		const quotedFile = /\s/.test(request.path) ? `"${request.path}"` : request.path;
-		onRunInTerminal(`${quotedExe} ${quotedFile}`);
 	};
 
 	const renderOutputLine = (lineText: string, stream: OutputChunk["stream"], key: string) => {
@@ -340,35 +299,6 @@ export const PythonRunPanel = memo(function PythonRunPanel({
 					</button>
 					<button
 						type="button"
-						className={`py-run-pill${interactiveMode ? " active" : ""}`}
-						aria-pressed={interactiveMode}
-						title={t("pyRunInteractiveTip")}
-						onClick={() => setInteractiveMode((v) => !v)}
-					>
-						{t("pyRunInteractive")}
-					</button>
-					<button
-						type="button"
-						className={`py-run-pill${noTimeout ? " active" : ""}`}
-						aria-pressed={noTimeout}
-						title={t("pyRunTimeoutTip")}
-						onClick={() => setNoTimeout((v) => !v)}
-					>
-						{noTimeout ? t("pyRunNoLimit") : "30s"}
-					</button>
-					{onRunInTerminal && (
-						<button
-							type="button"
-							className="py-run-ctl"
-							title={t("pyRunInTerminal")}
-							aria-label={t("pyRunInTerminal")}
-							onClick={handleRunInRightTerminal}
-						>
-							<FiTerminal aria-hidden="true" />
-						</button>
-					)}
-					<button
-						type="button"
 						className="py-run-ctl"
 						title={t("pyRunClear")}
 						aria-label={t("pyRunClear")}
@@ -395,30 +325,38 @@ export const PythonRunPanel = memo(function PythonRunPanel({
 				{stdinOpen && (
 					<div className="py-run-stdin-pane">
 						<div className="py-run-stdin-head">
-							<span>{t("pyRunStdinTitle")}</span>
-							{currentStdin && (
-								<button
-									type="button"
-									className="py-run-stdin-clear"
-									onClick={() => setStdinByFile((prev) => ({ ...prev, [request.path]: "" }))}
-								>
-									{t("pyRunClear")}
-								</button>
-							)}
+							<span className="py-run-stdin-title">{t("pyRunStdinTitle")}</span>
+							<div className="py-run-stdin-meta">
+								{currentStdin ? (
+									<button
+										type="button"
+										className="py-run-stdin-clear"
+										onClick={() => setStdinByFile((prev) => ({ ...prev, [request.path]: "" }))}
+									>
+										{t("pyRunClear")}
+									</button>
+								) : (
+									<kbd className="py-run-stdin-kbd" aria-hidden="true">
+										{/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘↵" : "Ctrl+↵"}
+									</kbd>
+								)}
+							</div>
 						</div>
-						<textarea
-							className="py-run-stdin-input"
-							aria-label={t("pyRunStdinTitle")}
-							placeholder={t("pyRunStdinPlaceholder")}
-							value={currentStdin}
-							onChange={(e) => setStdinByFile((prev) => ({ ...prev, [request.path]: e.target.value }))}
-							onKeyDown={(e) => {
-								if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-									e.preventDefault();
-									void executeRun(request.path);
-								}
-							}}
-						/>
+						<div className="py-run-stdin-field">
+							<textarea
+								className="py-run-stdin-input"
+								aria-label={t("pyRunStdinTitle")}
+								placeholder={t("pyRunStdinPlaceholder")}
+								value={currentStdin}
+								onChange={(e) => setStdinByFile((prev) => ({ ...prev, [request.path]: e.target.value }))}
+								onKeyDown={(e) => {
+									if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+										e.preventDefault();
+										void executeRun(request.path);
+									}
+								}}
+							/>
+						</div>
 					</div>
 				)}
 
@@ -438,36 +376,6 @@ export const PythonRunPanel = memo(function PythonRunPanel({
 							<div className="py-run-empty">{t("pyRunNoOutput")}</div>
 						)}
 					</div>
-
-					{running && runId && !stdinClosed && (
-						<form
-							className="py-run-live-stdin"
-							onSubmit={(e) => {
-								e.preventDefault();
-								void handleSendLiveStdin(false);
-							}}
-						>
-							<input
-								type="text"
-								className="py-run-live-input"
-								aria-label={t("pyRunLiveInputPlaceholder")}
-								placeholder={t("pyRunLiveInputPlaceholder")}
-								value={liveInput}
-								onChange={(e) => setLiveInput(e.target.value)}
-							/>
-							<button type="submit" className="py-run-live-btn" title={t("pyRunSendLine")}>
-								<FiCornerDownLeft aria-hidden="true" />
-							</button>
-							<button
-								type="button"
-								className="py-run-live-btn"
-								title={t("pyRunSendEof")}
-								onClick={() => void handleSendLiveStdin(true)}
-							>
-								EOF
-							</button>
-						</form>
-					)}
 				</div>
 			</div>
 		</section>

@@ -5,6 +5,7 @@ import type { OverlayInput } from "./types.js";
 export interface LanguageRouteClient {
 	cwd: string;
 	switchingWorkspace: boolean;
+	isAllowedProjectCwd?: (dir: string) => boolean;
 }
 
 export interface InstallLanguageRoutesDeps {
@@ -57,7 +58,7 @@ export function installLanguageRoutes(app: Express, deps: InstallLanguageRoutesD
 			res.status(403).json({ ok: false, error: "Unknown client" });
 			return null;
 		}
-		if (cs.switchingWorkspace || cs.cwd !== cwd || deps.isQuiesced()) {
+		if (cs.switchingWorkspace || (cs.cwd !== cwd && cs.isAllowedProjectCwd?.(cwd) !== true) || deps.isQuiesced()) {
 			res.status(409).json({ ok: false, error: "Workspace unavailable" });
 			return null;
 		}
@@ -235,6 +236,26 @@ export function installLanguageRoutes(app: Express, deps: InstallLanguageRoutesD
 			return;
 		}
 		res.json(doc);
+	});
+
+	app.post("/api/language/format", async (req, res) => {
+		const ctx = admit(req, res);
+		if (!ctx) return;
+		const path = typeof ctx.body.path === "string" ? ctx.body.path : "";
+		const text = typeof ctx.body.text === "string" ? ctx.body.text : null;
+		if (!path || text === null || Buffer.byteLength(text, "utf8") > 512 * 1024) {
+			res.status(400).json({ ok: false, error: "Invalid format request" });
+			return;
+		}
+		const controller = withAbort(req, res);
+		const result = await deps.manager.formatDocument({
+			clientId: ctx.clientId,
+			cwd: ctx.cwd,
+			path,
+			text,
+			signal: controller.signal,
+		});
+		if (!res.writableEnded) res.json(result);
 	});
 
 	app.post("/api/language/notify-close", (req, res) => {

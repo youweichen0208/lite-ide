@@ -17,6 +17,15 @@ import {
 	TYPESCRIPT_ENGINE_LABEL,
 } from "./engines/typescript.js";
 import { ExternalTokenStore } from "./external-tokens.js";
+import {
+	applyLspTextEdits,
+	detectFormattingOptions,
+	formatJsonDocument,
+	formatPlainCodeWhitespace,
+	formatPythonFallback,
+	tryExternalPythonFormatter,
+	type LspTextEdit,
+} from "./format.js";
 import { LspConnection, LspRequestAbortedError } from "./lsp-connection.js";
 import type {
 	ExternalDocumentPayload,
@@ -572,6 +581,68 @@ export class LanguageManager {
 		});
 	}
 
+	async formatDocument(params: {
+		clientId: string;
+		cwd: string;
+		path: string;
+		text: string;
+		signal?: AbortSignal;
+	}): Promise<LanguageQueryResult<{ formatted: boolean; text: string }>> {
+		const canonicalCwd = canonicalWorkspaceDir(params.cwd);
+		const wp = workspacePath(canonicalCwd, params.path);
+		if (!wp || !isRealPathInWorkspace(canonicalCwd, wp.abs)) {
+			return { ok: false, error: "Invalid path" };
+		}
+		const ext = extname(wp.abs).toLowerCase();
+		if (ext === ".json" || ext === ".jsonc") {
+			return { ok: true, ...formatJsonDocument(params.text, wp.rel) };
+		}
+		if (ext === ".md" || ext === ".markdown") {
+			return { ok: true, formatted: false, text: params.text };
+		}
+		if (TS_EXTENSIONS.has(ext)) {
+			let realAbs = wp.abs;
+			try { realAbs = realpathSync(wp.abs); } catch { /* ignore */ }
+			const uri = absPathToUri(realAbs);
+			const opts = detectFormattingOptions(params.text, wp.rel);
+			const result = await this.runInstanceQuery(canonicalCwd, "typescript", {
+				clientId: params.clientId,
+				cancelKey: `format:${params.clientId}:${uri}`,
+				overlay: { path: wp.rel, dirty: true, text: params.text },
+				signal: params.signal,
+				run: async (conn, signal) => {
+					try {
+						const raw = await conn.request<LspTextEdit[] | null>("textDocument/formatting", {
+							textDocument: { uri },
+							options: {
+								tabSize: opts.tabSize,
+								insertSpaces: opts.insertSpaces,
+								trimTrailingWhitespace: true,
+								insertFinalNewline: true,
+							},
+						}, { signal, timeoutMs: 3500 });
+						let next = Array.isArray(raw) && raw.length > 0 ? applyLspTextEdits(params.text, raw) : params.text;
+						if (next && !next.endsWith("\n")) next = `${next}${opts.eol}`;
+						return { formatted: next !== params.text, text: next };
+					} finally {
+						const inst = this.instances.get(this.instanceKey(canonicalCwd, "typescript"));
+						if (inst) this.closeOverlay(inst, uri);
+					}
+				},
+			});
+			if (result.ok) return result;
+			return { ok: true, ...formatPlainCodeWhitespace(params.text, wp.rel) };
+		}
+		if (PY_EXTENSIONS.has(ext)) {
+			const extFormatted = await tryExternalPythonFormatter(canonicalCwd, wp.rel, params.text, params.signal);
+			if (extFormatted !== null) {
+				return { ok: true, formatted: extFormatted !== params.text, text: extFormatted };
+			}
+			return { ok: true, ...formatPythonFallback(params.text) };
+		}
+		return { ok: true, ...formatPlainCodeWhitespace(params.text, wp.rel) };
+	}
+
 	async readExternalDocument(clientId: string, cwd: string, token: string): Promise<ExternalDocumentPayload | null> {
 		return this.tokens.read(clientId, cwd, token);
 	}
@@ -1082,6 +1153,7 @@ export class LanguageManager {
 							definition: { linkSupport: true },
 							references: {},
 							documentSymbol: { hierarchicalDocumentSymbolSupport: true },
+							formatting: { dynamicRegistration: false },
 						},
 					},
 				}, { timeoutMs: 25_000 });

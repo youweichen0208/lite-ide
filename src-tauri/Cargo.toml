@@ -1,0 +1,29 @@
+[package]
+name = "lite-ide-tauri"
+version = "0.3.1"
+description = "Lite IDE native desktop shell powered by Tauri 2 + system WebView"
+edition = "2021"
+license = "MIT"
+
+[lib]
+name = "lite_ide_tauri_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

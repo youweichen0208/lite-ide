@@ -2,7 +2,7 @@ import { type CSSProperties, memo, useEffect, useLayoutEffect, useRef, useState 
 import { FiArrowLeft, FiArrowRight, FiPlus, FiSidebar, FiTerminal, FiX } from "react-icons/fi";
 import { APPEARANCE_EVENT, getSceneMode } from "../appearance";
 import { THEME_CHANGE_EVENT } from "../theme";
-import { makeWinterScene, SNOW_CAP_SKY } from "../winter-art";
+import { drawFrostCornerPatch } from "../winter-art";
 import { randomUuid } from "../uuid";
 import { useT } from "../i18n";
 import type { ClientMessage } from "../types";
@@ -17,8 +17,10 @@ function prepareCanvas(canvas: HTMLCanvasElement, width: number, height: number,
 	return ctx;
 }
 
-/** Pixel-art winter snowfall, snowdrift ridge, pine trees, and crystalline corner frost
- *  framing the terminal card. */
+const FROST_TOP_RIGHT_SIZE = 64;
+const FROST_BOTTOM_LEFT_SIZE = 48;
+
+/** Crystalline corner frost framing the terminal card using two tiny corner canvases (~25 KB vs ~14 MB full-card surface). */
 const SnowyTerminalScene = memo(function SnowyTerminalScene() {
 	const host = useRef<HTMLDivElement>(null);
 	const [mode, setMode] = useState(getSceneMode);
@@ -32,71 +34,34 @@ const SnowyTerminalScene = memo(function SnowyTerminalScene() {
 	useLayoutEffect(() => {
 		const el = host.current;
 		if (!el || mode === "off") return;
-		const [rim, sky] = el.querySelectorAll("canvas");
+		const [topRight, bottomLeft] = el.querySelectorAll("canvas");
+		if (!topRight || !bottomLeft) return;
 		const doc = el.ownerDocument;
 		const view = doc.defaultView ?? window;
-		const reduce = view.matchMedia("(prefers-reduced-motion: reduce)");
-		let frame = 0, last = 0, elapsed = 0, visible = false;
-		let drift: ((seconds: number) => void) | undefined;
 
-		const animate = (now: number) => {
-			if (now - last >= 1000 / 30 - 1) {
-				if (last) elapsed += Math.min(100, now - last) / 1000;
-				last = now;
-				drift?.(elapsed);
-			}
-			frame = view.requestAnimationFrame(animate);
-		};
-		const sync = () => {
-			view.cancelAnimationFrame(frame);
-			last = 0;
-			if (reduce.matches && elapsed > 0) {
-				elapsed = 0;
-				drift?.(elapsed);
-			}
-			if (visible && drift && !doc.hidden && !reduce.matches && mode === "auto") {
-				frame = view.requestAnimationFrame(animate);
-			}
-		};
 		const draw = () => {
-			const width = el.clientWidth, height = el.clientHeight;
-			const dpr = Math.min(2, view.devicePixelRatio);
-			if (!width || !height) { drift = undefined; sync(); return; }
+			const dpr = Math.min(2, view.devicePixelRatio || 1);
 			const styles = view.getComputedStyle(el);
-			const surface = prepareCanvas(rim, width, height + SNOW_CAP_SKY, dpr);
-			const air = prepareCanvas(sky, width, SNOW_CAP_SKY, dpr);
-			if (surface && air) {
-				drift = makeWinterScene(surface, air, width, height, {
-					ink: styles.getPropertyValue("--winter-ice").trim(),
-					glow: styles.getPropertyValue("--winter-snow").trim(),
-					twig: styles.getPropertyValue("--winter-pine").trim(),
-					powder: styles.getPropertyValue("--winter-powder").trim(),
-					drift: styles.getPropertyValue("--winter-drift").trim(),
-					frost: styles.getPropertyValue("--winter-frost").trim(),
-				});
-				drift(elapsed);
-			}
-			sync();
+			const palette = {
+				ink: styles.getPropertyValue("--winter-ice").trim(),
+				glow: styles.getPropertyValue("--winter-snow").trim(),
+				twig: styles.getPropertyValue("--winter-pine").trim(),
+				powder: styles.getPropertyValue("--winter-powder").trim(),
+				drift: styles.getPropertyValue("--winter-drift").trim(),
+				frost: styles.getPropertyValue("--winter-frost").trim(),
+			};
+			const trCtx = prepareCanvas(topRight, FROST_TOP_RIGHT_SIZE, FROST_TOP_RIGHT_SIZE, dpr);
+			if (trCtx) drawFrostCornerPatch(trCtx, FROST_TOP_RIGHT_SIZE, palette, "top-right");
+			const blCtx = prepareCanvas(bottomLeft, FROST_BOTTOM_LEFT_SIZE, FROST_BOTTOM_LEFT_SIZE, dpr);
+			if (blCtx) drawFrostCornerPatch(blCtx, FROST_BOTTOM_LEFT_SIZE, palette, "bottom-left");
 		};
-		const size = new ResizeObserver(draw);
-		const intersection = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; sync(); });
 		const themeObserver = new MutationObserver(draw);
 		themeObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-appearance"] });
-		size.observe(el);
-		intersection.observe(sky);
-		doc.addEventListener("visibilitychange", sync);
-		reduce.addEventListener("change", sync);
 		window.addEventListener(THEME_CHANGE_EVENT, draw);
-		view.addEventListener("resize", draw);
+		draw();
 		return () => {
-			view.cancelAnimationFrame(frame);
 			themeObserver.disconnect();
-			size.disconnect();
-			intersection.disconnect();
-			doc.removeEventListener("visibilitychange", sync);
-			reduce.removeEventListener("change", sync);
 			window.removeEventListener(THEME_CHANGE_EVENT, draw);
-			view.removeEventListener("resize", draw);
 		};
 	}, [mode]);
 
@@ -108,10 +73,15 @@ const SnowyTerminalScene = memo(function SnowyTerminalScene() {
 			data-season="winter"
 			data-mode={mode}
 			aria-hidden="true"
-			style={{ "--scene-sky": `${SNOW_CAP_SKY}px` } as CSSProperties}
 		>
-			<canvas style={{ top: -SNOW_CAP_SKY, height: `calc(100% + ${SNOW_CAP_SKY}px)` }} />
-			<canvas className="season-sky" style={{ top: -SNOW_CAP_SKY, height: SNOW_CAP_SKY }} />
+			<canvas
+				className="snowy-corner-tr"
+				style={{ width: FROST_TOP_RIGHT_SIZE, height: FROST_TOP_RIGHT_SIZE } as CSSProperties}
+			/>
+			<canvas
+				className="snowy-corner-bl"
+				style={{ width: FROST_BOTTOM_LEFT_SIZE, height: FROST_BOTTOM_LEFT_SIZE } as CSSProperties}
+			/>
 		</div>
 	);
 });

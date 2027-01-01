@@ -287,8 +287,15 @@ try {
 	await page.locator('.snowy-terminal-pane[data-running="true"]').waitFor();
 	assert.equal(await page.locator(".winc-term-tab").count(), 2, "reopening the panel keeps exactly the two surviving terminals");
 	assert.deepEqual(new Set(terminalRequests.filter(msg => msg.type === "terminal_create").map(msg => msg.terminalId)), terminalIdsBeforeClose, JSON.stringify(terminalRequests));
-	await page.locator(".code-workspace-empty .code-empty-search").waitFor();
-	await page.locator(".code-workspace-empty .code-empty-shortcuts").waitFor();
+	await page.locator(".code-workspace-empty .code-empty-card").waitFor();
+	assert.equal(await page.locator(".code-workspace-empty .code-empty-search").count(), 0, "Search box removed from empty card");
+	assert.equal(await page.locator(".code-workspace-empty .code-empty-shortcuts").count(), 0, "Shortcuts list moved out of empty card into Help popover");
+	await page.locator(".ide-editor-header .winc-help-btn").click();
+	await page.locator(".winc-help-popover .winc-help-shortcuts").waitFor();
+	const helpShortcutsText = await page.locator(".winc-help-popover .winc-help-shortcuts").innerText();
+	assert(helpShortcutsText.includes("Shift") && helpShortcutsText.includes("Ctrl") && helpShortcutsText.includes("Alt") && helpShortcutsText.includes("←") && helpShortcutsText.includes("→"), `Missing Shift/Ctrl Alt ← → shortcut hint: ${helpShortcutsText}`);
+	assert(helpShortcutsText.includes("S") && /格式化|format/i.test(helpShortcutsText), `Missing Ctrl S auto format shortcut hint: ${helpShortcutsText}`);
+	assert(/滚轮|Wheel/i.test(helpShortcutsText) && /字号|font/i.test(helpShortcutsText), `Missing Ctrl+Wheel zoom shortcut hint: ${helpShortcutsText}`);
 	if (process.env.PI_IDE_SHOT_DIR) {
 		mkdirSync(process.env.PI_IDE_SHOT_DIR, { recursive: true });
 		await page.screenshot({ path: join(process.env.PI_IDE_SHOT_DIR, "empty-1440-light.png") });
@@ -297,6 +304,8 @@ try {
 		await page.screenshot({ path: join(process.env.PI_IDE_SHOT_DIR, "empty-1440-dark.png") });
 		await page.evaluate(() => { document.documentElement.dataset.appearance = "light"; });
 	}
+	await page.keyboard.press("Escape");
+	await page.locator(".winc-help-popover").waitFor({ state: "hidden" });
 
 	// 5. Inline Markdown opens inside CodeWorkspace using 1:1 OpenWiki editor (with built-in collapsible outline, no modal, no view-switch pill); source view lives in `…` menu
 	await page.locator('.panel-files [data-tree-node="README.md"]').click();
@@ -308,6 +317,18 @@ try {
 	await page.locator(".ide-topbar .fp-more > summary").click();
 	await page.locator(".ide-topbar .fp-more-actions").getByRole("button", { name: "源码" }).click();
 	await page.locator(".code-workspace .fp-code-editor").waitFor();
+	assert.equal(await page.locator(".ide-topbar .fp-more-actions button", { hasText: /缩小字号|放大字号|Increase font|Decrease font/ }).count(), 0, "Menu zoom buttons removed in favor of Ctrl+Wheel");
+	await page.locator(".code-workspace .fp-embedded").evaluate((el) => {
+		el.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, ctrlKey: true, bubbles: true, cancelable: true }));
+	});
+	await page.locator(".fp-zoom-toast", { hasText: "110%" }).waitFor();
+	assert.equal(await page.locator(".code-workspace .fp").evaluate((el) => el.style.getPropertyValue("--fp-zoom")), "1.1");
+	await page.waitForTimeout(70);
+	await page.locator(".code-workspace .fp-embedded").evaluate((el) => {
+		el.dispatchEvent(new WheelEvent("wheel", { deltaY: 120, ctrlKey: true, bubbles: true, cancelable: true }));
+	});
+	await page.locator(".fp-zoom-toast", { hasText: "100%" }).waitFor();
+	assert.equal(await page.locator(".code-workspace .fp").evaluate((el) => el.style.getPropertyValue("--fp-zoom")), "1");
 
 	// 5b. Live unsaved edit shows green bar & clickable red deletion popover (with Rollback), plus IDEA Git Blame + File Git History
 	await page.locator('.panel-files [data-tree-node="src"]').click();

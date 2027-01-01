@@ -10,94 +10,8 @@ export type SnowPalette = {
 	frost: string;
 };
 
-/** Compact vertical strip above the terminal frame for the organic snow cap and drifting dots. */
-export const SNOW_CAP_SKY = 8;
-
-function smoothstep(edge0: number, edge1: number, x: number): number {
-	const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
-	return t * t * (3 - 2 * t);
-}
-
-/** Smooth undulating snowdrift pillow resting along the top edge of the rounded bezel. */
-function drawSnowCap(ctx: Pen, width: number, color: SnowPalette) {
-	const inset = Math.min(18, Math.max(10, width * 0.03));
-	const left = inset;
-	const right = width - inset;
-	if (right - left < 24) return;
-
-	const baseY = SNOW_CAP_SKY + 1;
-	const points: Array<[number, number]> = [];
-	const step = 3;
-	for (let x = left; x <= right; x += step) {
-		const clampedX = Math.min(x, right);
-		const edgeDist = Math.min(clampedX - left, right - clampedX);
-		const taper = smoothstep(0, 22, edgeDist);
-		const wave =
-			1.15 * Math.sin(clampedX / 27 + 0.4) +
-			0.7 * Math.cos(clampedX / 13 + 1.1) +
-			0.45 * Math.sin(clampedX / 53);
-		const depth = (4.6 + wave * 0.65) * taper;
-		points.push([clampedX, baseY - depth]);
-	}
-	if (points.at(-1)?.[0] !== right) {
-		points.push([right, baseY]);
-	}
-
-	ctx.save();
-	ctx.beginPath();
-	ctx.moveTo(left, baseY);
-	for (let i = 0; i < points.length; i++) {
-		const [px, py] = points[i];
-		if (i === 0) {
-			ctx.lineTo(px, py);
-		} else {
-			const [prevX, prevY] = points[i - 1];
-			const midX = (prevX + px) / 2;
-			const midY = (prevY + py) / 2;
-			ctx.quadraticCurveTo(prevX, prevY, midX, midY);
-		}
-	}
-	ctx.lineTo(right, baseY);
-	ctx.closePath();
-
-	// Soft icy-blue snow pillow gradient
-	const fill = ctx.createLinearGradient(0, baseY - 10, 0, baseY);
-	fill.addColorStop(0, color.drift);
-	fill.addColorStop(0.42, color.powder);
-	fill.addColorStop(1, color.glow);
-	ctx.globalAlpha = 0.92;
-	ctx.fillStyle = fill;
-	ctx.fill();
-
-	// Crisp pale-blue top ridge stroke
-	ctx.beginPath();
-	ctx.moveTo(left + 1, baseY - 0.5);
-	for (let i = 1; i < points.length - 1; i++) {
-		const [prevX, prevY] = points[i - 1];
-		const [px, py] = points[i];
-		ctx.quadraticCurveTo(prevX, prevY, (prevX + px) / 2, (prevY + py) / 2);
-	}
-	ctx.lineTo(right - 1, baseY - 0.5);
-	ctx.strokeStyle = color.ink;
-	ctx.globalAlpha = 0.52;
-	ctx.lineWidth = 1.15;
-	ctx.lineCap = "round";
-	ctx.stroke();
-
-	// Soft inner specular highlight just below the crest
-	ctx.beginPath();
-	ctx.moveTo(left + 8, baseY - 1.5);
-	for (let i = 2; i < points.length - 2; i++) {
-		const [prevX, prevY] = points[i - 1];
-		const [px, py] = points[i];
-		ctx.quadraticCurveTo(prevX, prevY + 1.6, (prevX + px) / 2, (prevY + py) / 2 + 1.6);
-	}
-	ctx.strokeStyle = color.glow;
-	ctx.globalAlpha = 0.65;
-	ctx.lineWidth = 1;
-	ctx.stroke();
-	ctx.restore();
-}
+/** Vertical strip offset for the terminal winter canvas frame (kept at 0 without top snow cap). */
+export const SNOW_CAP_SKY = 0;
 
 /** Delicate feathery dendritic frost fern branch radiating from a corner edge. */
 function drawFrostFern(
@@ -249,11 +163,29 @@ function roundedRectPath(ctx: Pen, x: number, y: number, w: number, h: number, r
 	ctx.closePath();
 }
 
-export function makeWinterScene(ground: Pen, ctx: Pen, width: number, height: number, color: SnowPalette) {
-	// 1. Slim organic wavy snowdrift cap resting directly atop the outer bezel
-	drawSnowCap(ground, width, color);
+/** Draw a compact single-corner frost patch on a tiny corner canvas (avoids allocating a full-card GPU surface). */
+export function drawFrostCornerPatch(
+	ctx: Pen,
+	size: number,
+	color: SnowPalette,
+	corner: "top-right" | "bottom-left",
+) {
+	ctx.clearRect(0, 0, size, size);
+	ctx.save();
+	if (corner === "top-right") {
+		ctx.translate(size, 0);
+		ctx.scale(-1, 1);
+		drawFrostCorner(ctx, color, true);
+	} else {
+		ctx.translate(0, size);
+		ctx.scale(1, -1);
+		drawFrostCorner(ctx, color, false);
+	}
+	ctx.restore();
+}
 
-	// 2. Delicate inner corner frost clipped cleanly inside the single 12px card border
+export function makeWinterScene(ground: Pen, ctx: Pen, width: number, height: number, color: SnowPalette) {
+	// Delicate inner corner frost clipped cleanly inside the single 12px card border
 	const bezel = 1;
 	const innerW = Math.max(0, width - bezel * 2);
 	const innerH = Math.max(0, height - bezel * 2);
@@ -279,33 +211,8 @@ export function makeWinterScene(ground: Pen, ctx: Pen, width: number, height: nu
 		ground.restore();
 	}
 
-	// 3. Minimal micro-snowdots drifting gently above the snow cap
-	const random = randomSequence(1807);
-	const count = Math.max(4, Math.round(width / 72));
-	const flakes = Array.from({ length: count }, (_, i) => ({
-		x: 16 + ((i + 0.25 + random() * 0.5) * Math.max(40, width - 32)) / count,
-		phase: random(),
-		speed: 0.09 + 0.08 * random(),
-		sway: Math.PI * 2 * random(),
-		radius: i % 3 === 0 ? 1.35 : 0.95,
-	}));
-
-	return (seconds: number) => {
-		ctx.clearRect(0, 0, width, SNOW_CAP_SKY);
-		for (const flake of flakes) {
-			const t = (seconds * flake.speed + flake.phase) % 1;
-			const wave = t * Math.PI * 2 + flake.sway;
-			const x = flake.x + Math.sin(wave) * 5;
-			const y = 2 + t * (SNOW_CAP_SKY - 9);
-			const opacity = Math.min(1, t * 4, (1 - t) * 5) * 0.62;
-			ctx.save();
-			ctx.fillStyle = flake.phase > 0.35 ? color.ink : color.frost;
-			ctx.globalAlpha = opacity;
-			ctx.beginPath();
-			ctx.arc(x, y, flake.radius, 0, Math.PI * 2);
-			ctx.fill();
-			ctx.restore();
-		}
+	return (_seconds: number) => {
+		if (SNOW_CAP_SKY > 0) ctx.clearRect(0, 0, width, SNOW_CAP_SKY);
 	};
 }
 
@@ -412,72 +319,7 @@ export interface WorkbenchSnowLayout {
 	editorRect: { x: number; y: number; width: number; height: number } | null;
 }
 
-/** Draw a slim, organic undulating ice-blue snow pillow resting atop a floating island roof. */
-function drawIslandRoofSnow(ctx: Pen, rect: IslandSnowRect, color: SnowPalette, dark: boolean) {
-	const inset = Math.min(20, Math.max(12, rect.width * 0.035));
-	const left = rect.x + inset;
-	const right = rect.x + rect.width - inset;
-	if (right - left < 36) return;
-
-	const baseY = rect.y + 1;
-	const seedOffset = rect.kind === "sidebar" ? 0.35 : rect.kind === "editor" ? 1.7 : 3.1;
-	const maxDepth = rect.kind === "console" ? 3.4 : 4.4;
-	const points: Array<[number, number]> = [];
-	const step = 4;
-
-	for (let x = left; x <= right; x += step) {
-		const cx = Math.min(x, right);
-		const edgeDist = Math.min(cx - left, right - cx);
-		const taper = smoothstep(0, 26, edgeDist);
-		const wave =
-			1.05 * Math.sin(cx / 31 + seedOffset) +
-			0.62 * Math.cos(cx / 15 + seedOffset * 1.4) +
-			0.42 * Math.sin(cx / 64 + seedOffset * 0.6);
-		const depth = (maxDepth + wave * 0.62) * taper;
-		points.push([cx, baseY - depth]);
-	}
-	if (points.at(-1)?.[0] !== right) points.push([right, baseY]);
-
-	ctx.save();
-	ctx.beginPath();
-	ctx.moveTo(left, baseY);
-	for (let i = 0; i < points.length; i++) {
-		const [px, py] = points[i];
-		if (i === 0) ctx.lineTo(px, py);
-		else {
-			const [prevX, prevY] = points[i - 1];
-			ctx.quadraticCurveTo(prevX, prevY, (prevX + px) / 2, (prevY + py) / 2);
-		}
-	}
-	ctx.lineTo(right, baseY);
-	ctx.closePath();
-
-	const fill = ctx.createLinearGradient(0, baseY - 8, 0, baseY);
-	fill.addColorStop(0, color.drift);
-	fill.addColorStop(0.45, color.powder);
-	fill.addColorStop(1, color.glow);
-	ctx.globalAlpha = dark ? 0.72 : 0.86;
-	ctx.fillStyle = fill;
-	ctx.fill();
-
-	// Crisp pale-blue top ridge stroke
-	ctx.beginPath();
-	ctx.moveTo(left + 1, baseY - 0.5);
-	for (let i = 1; i < points.length - 1; i++) {
-		const [prevX, prevY] = points[i - 1];
-		const [px, py] = points[i];
-		ctx.quadraticCurveTo(prevX, prevY, (prevX + px) / 2, (prevY + py) / 2);
-	}
-	ctx.lineTo(right - 1, baseY - 0.5);
-	ctx.strokeStyle = color.ink;
-	ctx.globalAlpha = dark ? 0.52 : 0.46;
-	ctx.lineWidth = 1.05;
-	ctx.lineCap = "round";
-	ctx.stroke();
-	ctx.restore();
-}
-
-/** Ambient whole-workbench winter snowfall + matching snowdrift roofs on floating islands.
+/** Ambient whole-workbench winter snowfall.
  *  Attenuates flake opacity softly inside the active editor so code remains razor-crisp. */
 export function makeWorkbenchSnow(
 	ctx: Pen,
@@ -522,12 +364,7 @@ export function makeWorkbenchSnow(
 		ctx.clearRect(0, 0, width, height);
 		const layout = getLayout();
 
-		// 1. Delicate undulating snowdrift roofs resting atop the floating islands
-		for (const island of layout.islands) {
-			drawIslandRoofSnow(ctx, island, color, dark);
-		}
-
-		// 2. Multi-depth gentle falling snowfall across the entire IDE window
+		// Multi-depth gentle falling snowfall across the entire IDE window
 		const ed = layout.editorRect;
 		for (const flake of flakes) {
 			const t = (seconds * flake.speed + flake.phase) % 1;

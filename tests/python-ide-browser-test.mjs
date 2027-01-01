@@ -187,8 +187,30 @@ try {
 	await page.locator(".py-run-ctl.is-stop").click();
 	await page.locator(".py-run-status.is-warn").waitFor();
 
+	// 5. Refresh File button sits left of Run ▶, reloads disk updates, and guards dirty edits
+	const reloadBtn = page.locator(".ide-topbar .fp-reload-action");
+	const runBtn = page.locator(".ide-topbar .fp-py-run-action");
+	await reloadBtn.waitFor({ state: "visible" });
+	const [reloadBox, runBox] = await Promise.all([reloadBtn.boundingBox(), runBtn.boundingBox()]);
+	assert.ok(reloadBox && runBox && reloadBox.x < runBox.x && Math.abs(reloadBox.y - runBox.y) <= 2,
+		`expected reload button immediately left of run button, got reload=${JSON.stringify(reloadBox)} run=${JSON.stringify(runBox)}`);
+	writeFileSync(join(cwd, "spin.py"), "print('RELOADED_FROM_DISK')\n");
+	await reloadBtn.click();
+	await page.locator(".code-workspace .cm-content", { hasText: "RELOADED_FROM_DISK" }).waitFor();
+	await page.locator(".code-workspace .cm-content").click();
+	await page.keyboard.type("# dirty ");
+	await page.locator(".ide-topbar .fp-header-save").waitFor({ state: "visible" });
+	await reloadBtn.click();
+	await page.locator(".fp-leave").waitFor({ state: "visible" });
+	await page.locator(".fp-leave button", { hasText: /Discard|放弃/ }).click();
+	await page.locator(".fp-leave").waitFor({ state: "hidden" });
+	await page.waitForFunction(() => {
+		const el = document.querySelector(".code-workspace .cm-content");
+		return !!el && (el.textContent || "").includes("RELOADED_FROM_DISK") && !(el.textContent || "").includes("# dirty ");
+	});
+
 	assert.deepEqual(errors, [], `Unexpected page errors: ${errors.join("; ")}`);
-	console.log("PASS Python IDE: Pyright LSP (hover/F12/usages Peek/status), gutter ▶, Stdin coding problem, clickable traceback, and Stop");
+	console.log("PASS Python IDE: Pyright LSP (hover/F12/usages Peek/status), gutter ▶, Stdin coding problem, clickable traceback, Stop, and Reload button");
 } finally {
 	await browser?.close();
 	await server?.stop();

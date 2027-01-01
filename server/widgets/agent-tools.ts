@@ -1,7 +1,13 @@
-import { Type } from "typebox";
-import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { Type, type TSchema } from "typebox";
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { WidgetHub } from "./hub.js";
 import type { JsonValue, WidgetRunValue } from "./types.js";
+
+function defineTool<TParams extends TSchema = TSchema, TDetails = unknown>(
+	tool: ToolDefinition<TParams, TDetails>,
+): ToolDefinition<TParams, TDetails> {
+	return tool;
+}
 
 interface WidgetToolContext {
 	scopeRoot: string;

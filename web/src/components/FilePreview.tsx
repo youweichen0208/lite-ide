@@ -1,3 +1,4 @@
+import { applyEdits as jsoncApplyEdits, format as jsoncFormat, parseTree as jsoncParseTree, type ParseError } from "jsonc-parser";
 import { workspaceFilePath } from "../workspace-file-path";
 import { useFileDocument } from "../use-file-document";
 import type { FileIdentity } from "../file-document";
@@ -20,8 +21,6 @@ import {
 	FiPlay,
 	FiSave,
 	FiX,
-	FiZoomIn,
-	FiZoomOut,
 } from "react-icons/fi";
 import type { ClientMessage, FileContent, ServerMessage } from "../types";
 import { CodeFileEditor, lineNumberStyle, type CodeFileEditorHandle } from "./CodeFileEditor";
@@ -33,6 +32,7 @@ import {
 	isNavigableCodePath,
 	languageDefinition,
 	languageExternalDocument,
+	languageFormatDocument,
 	languageHover,
 	languageNotifyClose,
 	languageReferences,
@@ -49,10 +49,11 @@ import { useT } from "../i18n";
 import { getClientId } from "../use-workbench";
 import { downloadFile } from "../download";
 import { withToken } from "../auth-token";
-import { CODE_THEME_EVENT, getCodeTheme, setCodeTheme, type CodeTheme } from "../code-appearance";
+import { CODE_THEME_EVENT, CODE_ZOOM_EVENT, CODE_ZOOM_STEP, getCodeTheme, getCodeZoom, setCodeTheme, setCodeZoom, type CodeTheme } from "../code-appearance";
 import { liveFileDiffState, type DiffHunk, type FileDiffMarker } from "../file-diff-markers";
 import { isRunnablePythonPath } from "../python-runner-client";
 import { fetchGitFileBlame, type GitBlameLine } from "../git-file-client";
+import { editorTabKey } from "./TopBar";
 
 const SqlitePreview = lazy(() => import("./SqlitePreview").then((m) => ({ default: m.SqlitePreview })));
 const OpenWikiMarkdownEditor = lazy(() => import("./OpenWikiMarkdownEditor").then((m) => ({ default: m.OpenWikiMarkdownEditor })));
@@ -103,11 +104,13 @@ interface FilePreviewProps {
 	actionsOnly?: boolean;
 	/** Notify parent when the active file's dirty state changes so the tab strip can show an unsaved dot. */
 	onDirtyChange?: (dirty: boolean) => void;
+	onCursorMove?: (pos: { line: number; col: number }) => void;
 	canNavBack?: boolean;
 	canNavForward?: boolean;
 	onNavBack?: () => void;
 	onNavForward?: () => void;
 	onRunPython?: (path: string, name: string) => void;
+	onReload?: () => void;
 }
 
 /** 1-based inclusive line range. */
@@ -175,6 +178,7 @@ function DefinitionPeekCode({
 	notice?: string;
 }) {
 	const t = useT();
+	const embeddedRef = useRef<HTMLDivElement>(null);
 	const editorRef = useRef<CodeFileEditorHandle>(null);
 	useEffect(() => {
 		if (loading || error) return;
@@ -412,11 +416,13 @@ function ExternalCodePreview({
 	headerHost,
 	actionsOnly = false,
 	onDirtyChange,
+	onCursorMove,
 	canNavBack,
 	canNavForward,
 	onNavBack,
 	onNavForward,
 	onRunPython,
+	onReload,
 }: FilePreviewProps) {
 	const t = useT();
 	const token = file.external!.token;
@@ -536,6 +542,7 @@ function ExternalCodePreview({
 						{doc.truncated && <div className="fp-notice"><UiIcon name="warning" /> {t("previewTruncated")}</div>}
 						<CodeFileEditor
 							ref={editorRef}
+							cacheKey={editorTabKey(file)}
 							name={file.name}
 							value={doc.text}
 							readOnly={true}
@@ -604,13 +611,16 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 	headerHost,
 	actionsOnly = false,
 	onDirtyChange,
+	onCursorMove,
 	canNavBack,
 	canNavForward,
 	onNavBack,
 	onNavForward,
 	onRunPython,
+	onReload,
 }: FilePreviewProps) {
 	const t = useT();
+	const embeddedRef = useRef<HTMLDivElement>(null);
 	const editorRef = useRef<CodeFileEditorHandle>(null);
 	const location = workspaceFilePath(file.cwd, file.path);
 	const { document, loaded, draft, loading, status, error: documentError, conflict, leave, savedAt, remoteText, readRevision } = useFileDocument(file, send, autoSave, connected, disabled, content, result, fileChanged);
@@ -649,9 +659,23 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 		window.addEventListener(CODE_THEME_EVENT, sync);
 		return () => window.removeEventListener(CODE_THEME_EVENT, sync);
 	}, []);
-	// Zoom scales code/editor/hex and the rendered Markdown.
-	const [zoom, setZoom] = useState(100);
+	// Zoom scales code/editor/hex and the rendered Markdown (controlled via Ctrl+Wheel / Ctrl+0).
+	const [zoom, setZoom] = useState(getCodeZoom);
+	const zoomRef = useRef(zoom);
+	zoomRef.current = zoom;
+	const [zoomToast, setZoomToast] = useState<number | null>(null);
+	const zoomToastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const wheelZoomRef = useRef({ accum: 0, lastAt: 0, lastStepAt: 0 });
 	const addedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+	useEffect(() => {
+		const sync = () => setZoom(getCodeZoom());
+		window.addEventListener(CODE_ZOOM_EVENT, sync);
+		return () => window.removeEventListener(CODE_ZOOM_EVENT, sync);
+	}, []);
+	useEffect(() => () => {
+		if (zoomToastTimer.current) clearTimeout(zoomToastTimer.current);
+	}, []);
 
 	const statusReqId = useRef(0);
 	const diffReqId = useRef(0);
@@ -680,7 +704,7 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 		if (disabled || !connected) return;
 		statusReqId.current = --filePreviewScmRequestId;
 		send({ type: "scm_status", reqId: statusReqId.current });
-	}, [scmChanged, file.path, file.cwd, scmDirty, fileChanged, disabled, connected, send]);
+	}, [scmChanged, file.path, file.cwd, scmDirty, fileChanged, readRevision, disabled, connected, send]);
 	useEffect(() => {
 		if (scmData?.cwd !== file.cwd) return;
 		if (scmData.kind === "status" && scmData.reqId === statusReqId.current) {
@@ -697,7 +721,7 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 		if (!gitChanged || disabled || !connected || !loaded || loaded.kind !== "text") return;
 		diffReqId.current = --filePreviewScmRequestId;
 		send({ type: "scm_filediff", reqId: diffReqId.current, path: file.path });
-	}, [gitChanged, scmDirty, fileChanged, loaded?.version, disabled, connected, file.path, send]);
+	}, [gitChanged, scmDirty, fileChanged, readRevision, loaded?.version, disabled, connected, file.path, send]);
 	const isMarkdown = isMarkdownFile(file.name);
 	const { markers: diffMarkers, hunksByLine: diffHunks } = useMemo(() => {
 		if (gitUntracked) {
@@ -759,15 +783,56 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 
 	const handleClose = () => guard.current?.(onClose);
 
-	const setZoomLevel = (next: number) => {
-		setZoom(Math.min(200, Math.max(50, next)));
-	};
+	const updateZoomLevel = useCallback((next: number) => {
+		const clamped = setCodeZoom(next);
+		setZoom(clamped);
+		setZoomToast(clamped);
+		if (zoomToastTimer.current) clearTimeout(zoomToastTimer.current);
+		zoomToastTimer.current = setTimeout(() => {
+			zoomToastTimer.current = null;
+			setZoomToast(null);
+		}, 1100);
+	}, []);
 
 	const isBinary = loaded?.binary ?? false;
 	const truncated = loaded?.truncated ?? false;
 	// Preview category from the server ("text" while loading). Media kinds are
 	// streamed over the /api/file HTTP endpoint; "none" is never previewable.
 	const kind = loaded?.kind ?? "text";
+
+	useEffect(() => {
+		const host = embeddedRef.current;
+		if (!host || kind !== "text") return;
+		const onWheel = (event: WheelEvent) => {
+			if ((!event.ctrlKey && !event.metaKey) || event.altKey || event.shiftKey) return;
+			event.preventDefault();
+			event.stopPropagation();
+			if (event.deltaY === 0) return;
+			const dy = event.deltaMode === 1
+				? event.deltaY * 16
+				: event.deltaMode === 2
+					? event.deltaY * 240
+					: event.deltaY;
+			const now = performance.now();
+			const state = wheelZoomRef.current;
+			if (now - state.lastAt > 280 || (state.accum !== 0 && Math.sign(dy) !== Math.sign(state.accum))) {
+				state.accum = 0;
+			}
+			state.lastAt = now;
+			state.accum += dy;
+			if (Math.abs(state.accum) < 12) return;
+			if (now - state.lastStepAt < 55) {
+				state.accum = 0;
+				return;
+			}
+			const direction = state.accum < 0 ? 1 : -1;
+			state.accum = 0;
+			state.lastStepAt = now;
+			updateZoomLevel(zoomRef.current + direction * CODE_ZOOM_STEP);
+		};
+		host.addEventListener("wheel", onWheel, { passive: false });
+		return () => host.removeEventListener("wheel", onWheel);
+	}, [kind, updateZoomLevel]);
 
 	// --- Stage 4: Code navigation (LSP status, overlay lifecycle, F12 / Shift+F12 / Hover) ---
 	const navigable = codeWorkspace && !dialog && !isMarkdown && kind === "text" && !isBinary && isNavigableCodePath(file.path);
@@ -828,10 +893,10 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 
 	// Reveal requested target line/col once the document has loaded into CM6.
 	useEffect(() => {
-		if (!loaded || !revealRequest || revealRequest.key !== file.path || revealRequest.seq === lastRevealSeq.current) return;
+		if (!loaded || !revealRequest || (revealRequest.key !== editorTabKey(file) && revealRequest.key !== file.path) || revealRequest.seq === lastRevealSeq.current) return;
 		lastRevealSeq.current = revealRequest.seq;
 		requestAnimationFrame(() => editorRef.current?.revealLine(revealRequest.line, revealRequest.col ?? 1, true));
-	}, [loaded, revealRequest, file.path]);
+	}, [loaded, revealRequest, file]);
 
 	const handleLspRetry = useCallback(() => {
 		if (!navigable) return;
@@ -991,12 +1056,35 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 				if (!ac.signal.aborted) setGitBlameLoading(false);
 			});
 		return () => ac.abort();
-	}, [gitBlameOpen, canGitInspect, connected, file.cwd, location.relativePath, scmDirty, savedAt, flashLspNotice, t]);
+	}, [gitBlameOpen, canGitInspect, connected, file.cwd, location.relativePath, scmDirty, savedAt, readRevision, flashLspNotice, t]);
 
 	const handleSelectBlameCommit = useCallback((hash: string) => {
 		setGitHistoryCommit(hash);
 		setGitHistoryOpen(true);
 	}, []);
+
+	const [reloadingVisual, setReloadingVisual] = useState(false);
+	const reloadVisualTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+	useEffect(() => () => {
+		if (reloadVisualTimer.current) clearTimeout(reloadVisualTimer.current);
+	}, []);
+
+	const canReloadFile = !dialog && !file.external;
+	const triggerReloadFile = useCallback(() => {
+		if (!canReloadFile || disabled || status === "saving" || loading) return;
+		const runReload = () => {
+			setReloadingVisual(true);
+			if (reloadVisualTimer.current) clearTimeout(reloadVisualTimer.current);
+			reloadVisualTimer.current = setTimeout(() => {
+				reloadVisualTimer.current = null;
+				setReloadingVisual(false);
+			}, 450);
+			requestContent();
+			onReload?.();
+		};
+		if (guard.current) guard.current(runReload);
+		else runReload();
+	}, [canReloadFile, disabled, status, loading, requestContent, onReload, guard]);
 
 	const canRunPython = !!(codeWorkspace && !dialog && onRunPython && isRunnablePythonPath(file.name) && loaded && kind === "text");
 	const triggerRunPython = useCallback(() => {
@@ -1014,6 +1102,20 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 	const compact = false;
 	const showIcons = dialog || codeWorkspace;
 	const fileActions = <>
+		{canReloadFile && (
+			<button
+				type="button"
+				className={`${compact ? "btn" : "fp-header-action"} fp-reload-action`}
+				title={t("fileReloadTip")}
+				aria-label={t("fileReload")}
+				aria-busy={loading || undefined}
+				disabled={disabled || status === "saving" || loading}
+				onClick={triggerReloadFile}
+			>
+				{showIcons && <FiRefreshCw className={loading || reloadingVisual ? "fp-spin" : undefined} aria-hidden="true" />}
+				<span>{t("fileReload")}</span>
+			</button>
+		)}
 		{canRunPython && (
 			<button
 				type="button"
@@ -1064,7 +1166,7 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 	// project), not the server's startup cwd — pass clientId so they can differ.
 	const mediaUrl = (p: string) =>
 		withToken(
-			`/api/file?clientId=${encodeURIComponent(getClientId())}&path=${encodeURIComponent(p)}`,
+			`/api/file?clientId=${encodeURIComponent(getClientId())}&path=${encodeURIComponent(p)}&v=${encodeURIComponent(`${loaded?.version ?? ""}-${readRevision}`)}`,
 		);
 
 	const useTopbarHeader = !!(headerHost && codeWorkspace && !dialog);
@@ -1072,10 +1174,70 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 	const showNavHistory = !!(canNavBack || canNavForward);
 	const relativeDirs = location.relativePath.split("/").slice(0, -1);
 	const showSaveStatus = canEdit && (status === "saving" || status === "failed" || (dirty && !useTopbarHeader));
+	const formattingRef = useRef(false);
+	const formatAndSave = useCallback(async (force = false) => {
+		if (formattingRef.current || !canEdit || disabled || status === "saving") return;
+		formattingRef.current = true;
+		try {
+			if (!showMarkdown && kind === "text" && !isBinary && !truncated) {
+				let currentText = draftRef.current;
+				const indented = editorRef.current?.formatSyntaxIndent(file.name);
+				if (indented !== null && indented !== undefined) {
+					currentText = indented;
+				}
+				const res = await languageFormatDocument({
+					cwd: file.cwd,
+					path: file.path,
+					text: currentText,
+				});
+				if (res.ok) {
+					if (res.formatted) currentText = res.text;
+				} else if (!res.aborted) {
+					// Graceful local fallback (e.g. older server returning 404).
+					const lower = file.name.toLowerCase();
+					if (lower.endsWith(".json") || lower.endsWith(".jsonc")) {
+						const isJsonc = lower.endsWith(".jsonc");
+						const errors: ParseError[] = [];
+						if (currentText.trim()) {
+							jsoncParseTree(currentText, errors, { allowTrailingComma: isJsonc, disallowComments: !isJsonc });
+							if (errors.length === 0) {
+								const eol = currentText.includes("\r\n") ? "\r\n" : "\n";
+								const edits = jsoncFormat(currentText, undefined, { tabSize: 2, insertSpaces: true, eol });
+								const next = jsoncApplyEdits(currentText, edits);
+								currentText = next.endsWith("\n") ? next : `${next}${eol}`;
+							}
+						}
+					} else if (!lower.endsWith(".md") && !lower.endsWith(".markdown") && currentText) {
+						const eol = currentText.includes("\r\n") ? "\r\n" : "\n";
+						const endsWithNl = currentText.endsWith("\n");
+						const lines = currentText.split(/\r?\n/);
+						if (endsWithNl) lines.pop();
+						currentText = `${lines.map((line) => line.replace(/[ \t]+$/, "")).join(eol)}${eol}`;
+					}
+				}
+				if (currentText !== draftRef.current) {
+					setDraft(currentText);
+				}
+			}
+			if (document.dirty || force) {
+				saveEditing(force);
+			}
+		} finally {
+			formattingRef.current = false;
+		}
+	}, [canEdit, disabled, status, showMarkdown, kind, isBinary, truncated, file.name, file.cwd, file.path, setDraft, document, saveEditing]);
+
+	useEffect(() => {
+		if (!codeWorkspace || dialog) return;
+		const onGlobalSave = () => { void formatAndSave(); };
+		window.addEventListener("lite-ide:save-active-file", onGlobalSave);
+		return () => window.removeEventListener("lite-ide:save-active-file", onGlobalSave);
+	}, [codeWorkspace, dialog, formatAndSave]);
+
 	const isMacNav = /Mac|iPhone|iPad/.test(navigator.platform);
-	const saveShortcut = isMacNav ? "⌘S" : "Ctrl+S";
-	const backTip = `${t("codeNavBack")} (${isMacNav ? "⌃⌘←" : "Ctrl+Alt+←"})`;
-	const forwardTip = `${t("codeNavForward")} (${isMacNav ? "⌃⌘→" : "Ctrl+Alt+→"})`;
+	const saveShortcut = isMacNav ? "Ctrl+S / ⌘S" : "Ctrl+S";
+	const backTip = `${t("codeNavBack")} (Ctrl+Alt+←)`;
+	const forwardTip = `${t("codeNavForward")} (Ctrl+Alt+→)`;
 	const titleRow = (
 		<div className={`fp-title-row${useTopbarHeader ? " fp-title-row-inline" : ""}${useActionsOnly ? " winc-actions-only" : ""}`}>
 			{!useActionsOnly && !dialog && (codeWorkspace ? (showNavHistory && (
@@ -1154,8 +1316,6 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 					)}
 					<button className="btn" disabled={disabled} onClick={() => { void downloadFile(file.path, file.name).then((r) => { if (!r.ok && !r.cancelled) setError(r.error); }); }}>{showIcons && <FiDownload />}{t("downloadFile")}</button>
 					{kind === "text" && !showMarkdown && <button className="btn" onClick={() => setWrap((value) => !value)}>{codeWorkspace && <FiCornerDownLeft />}{wrap ? t("disableWrap") : t("enableWrap")}</button>}
-					{kind === "text" && !showMarkdown && <button className="btn" onClick={() => setZoomLevel(zoom - 10)} disabled={zoom <= 50}><FiZoomOut /> {t("zoomOut")}</button>}
-					{kind === "text" && !showMarkdown && <button className="btn" onClick={() => setZoomLevel(zoom + 10)} disabled={zoom >= 200}><FiZoomIn /> {t("zoomIn")}</button>}
 					{codeWorkspace && <label className="fp-code-theme">{t("settingsCodeTheme")}
 						<select value={codeTheme} onChange={event => setCodeTheme(event.currentTarget.value as CodeTheme)}>
 							<option value="workspace">{t("codeThemeWorkspace")}</option>
@@ -1171,7 +1331,7 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 						title={`${t("saveFile")} (${saveShortcut})`}
 						aria-label={t("saveFile")}
 						disabled={disabled}
-						onClick={() => saveEditing()}
+						onClick={() => { void formatAndSave(); }}
 					>
 						{!useTopbarHeader && <FiSave />}
 						{!dialog && <span>{useTopbarHeader ? t("save") : t("saveFile")}</span>}
@@ -1184,15 +1344,23 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 
 	return (
 		<div
+			ref={embeddedRef}
 			className="fp-embedded"
 			data-code-theme={codeWorkspace || codeTheme !== "workspace" ? codeTheme : "light"}
-			onKeyDown={(event) => {
-				if (!event.nativeEvent.isComposing && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
+			onKeyDownCapture={(event) => {
+				if (!event.nativeEvent.isComposing && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "s") {
 					event.preventDefault();
 					event.stopPropagation();
-					saveEditing();
+					void formatAndSave();
 					return;
 				}
+				if (!event.nativeEvent.isComposing && kind === "text" && event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key === "0") {
+					event.preventDefault();
+					event.stopPropagation();
+					updateZoomLevel(100);
+				}
+			}}
+			onKeyDown={(event) => {
 				if (
 					!event.nativeEvent.isComposing &&
 					canRunPython &&
@@ -1225,17 +1393,17 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 				</div>}
 				{loading && !loaded && <div className="fp-empty">{t("loading")}</div>}
 
-				{!loading && kind === "none" && !isBinary && (
+				{(!loading || !!loaded) && kind === "none" && !isBinary && (
 					<div className="fp-empty">{t("previewNotSupported")}</div>
 				)}
 
-				{!loading && kind === "sqlite" && (
+				{(!loading || !!loaded) && kind === "sqlite" && (
 					<Suspense fallback={<div className="fp-empty">{t("loading")}</div>}>
 						<SqlitePreview file={file} disabled={disabled || !connected} />
 					</Suspense>
 				)}
 
-				{!loading && kind === "image" && (
+				{(!loading || !!loaded) && kind === "image" && (
 					<div className="fp-media-wrap">
 						<img
 							className="fp-media"
@@ -1245,7 +1413,7 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 					</div>
 				)}
 
-				{!loading && kind === "video" && (
+				{(!loading || !!loaded) && kind === "video" && (
 					<div className="fp-media-wrap">
 						<video
 							className="fp-media"
@@ -1256,12 +1424,12 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 					</div>
 				)}
 
-				{!loading && showMarkdown && loaded && (
+				{showMarkdown && loaded && (
 					<Suspense fallback={<div className="fp-empty">{t("loading")}</div>}>
 						<OpenWikiMarkdownEditor
 							file={file}
 							value={canEdit ? draft : loaded.text}
-							readOnly={!canEdit || disabled || status === "saving"}
+							readOnly={!canEdit || disabled || loading || status === "saving"}
 							showOutline={markdownOutlineOpen}
 							onChange={setDraft}
 							onOpenRelative={openRelativeWorkspaceLink}
@@ -1269,8 +1437,7 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 					</Suspense>
 				)}
 
-				{!loading &&
-					isBinary &&
+				{isBinary &&
 					kind !== "image" &&
 					kind !== "sqlite" &&
 					kind !== "video" &&
@@ -1284,16 +1451,18 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 						</div>
 					)}
 
-				{!loading && !showMarkdown && kind === "text" && !isBinary && loaded && (
+				{!showMarkdown && kind === "text" && !isBinary && loaded && (
 					!canEdit && loaded.text.length === 0 ? (
 						<div className="fp-empty">{t("emptyFile")}</div>
 					) : (
 						<CodeFileEditor
 							ref={editorRef}
+							cacheKey={editorTabKey(file)}
 							name={file.name}
 							value={canEdit ? draft : loaded.text}
-							readOnly={!canEdit || disabled || status === "saving"}
+							readOnly={!canEdit || disabled || loading || status === "saving"}
 							onChange={setDraft}
+							onCursorChange={onCursorMove}
 							onSelectLines={(start, end) => { setSel({ start, end }); setSelectionAnchor(null); }}
 							wrap={wrap}
 							zoom={zoom}
@@ -1317,7 +1486,7 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 							path={location.relativePath}
 							fileName={file.name}
 							initialHash={gitHistoryCommit}
-							refreshKey={scmDirty}
+							refreshKey={(scmDirty ?? 0) + readRevision}
 							onClose={() => setGitHistoryOpen(false)}
 						/>
 					</Suspense>
@@ -1338,6 +1507,9 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 					/>
 				)}
 
+				{zoomToast !== null && (
+					<div className="fp-zoom-toast" role="status" aria-live="polite">{zoomToast}%</div>
+				)}
 			</div>
 		</div>
 	);

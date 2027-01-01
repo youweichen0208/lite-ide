@@ -75,7 +75,7 @@ const IGNORED_ENTRIES_WIN = new Set([
 ]);
 
 /** The ignore set for the current platform — keeps win/posix lists separate. */
-function ignoredEntries(): Set<string> {
+export function ignoredEntries(): Set<string> {
 	return IS_WIN32 ? IGNORED_ENTRIES_WIN : IGNORED_ENTRIES;
 }
 
@@ -195,6 +195,8 @@ export interface FilesHost {
 	getActiveCwd: () => string;
 	/** 当前项目组共享根；仅它和活动项目 cwd 可用于文件读写。 */
 	getWorkspaceRoot: () => string | null;
+	/** 当前 Workspace 下所有成员项目目录校验。 */
+	isAllowedCwd?: (dir: string) => boolean;
 }
 
 export type FileReadOptions = Omit<Extract<ClientMessage, { type: "read_file" }>, "type" | "path">;
@@ -220,7 +222,14 @@ export class FilesService {
 
 	private requestedCwd(requested?: string): string {
 		const cwd = this.host.getCwd();
-		if (requested === undefined || requested === cwd || requested === this.host.getWorkspaceRoot()) return requested ?? cwd;
+		if (
+			requested === undefined ||
+			requested === cwd ||
+			requested === this.host.getWorkspaceRoot() ||
+			this.host.isAllowedCwd?.(requested)
+		) {
+			return requested ?? cwd;
+		}
 		throw new Error("工作区已改变");
 	}
 

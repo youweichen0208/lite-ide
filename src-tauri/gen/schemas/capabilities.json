@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Allow loopback Lite IDE frontend to invoke desktop bridge commands.","remote":{"urls":["http://127.0.0.1:*/*"]},"local":true,"windows":["main"],"permissions":["core:default","dialog:default","opener:default"]}}

@@ -68,7 +68,7 @@ export const WinterWorkbenchSnow = memo(function WinterWorkbenchSnow() {
 		};
 
 		const animate = (now: number) => {
-			if (now - last >= 1000 / 24 - 1) {
+			if (now - last >= 1000 / 15 - 1) {
 				if (last) elapsed += Math.min(120, now - last) / 1000;
 				last = now;
 				render?.(elapsed);
@@ -76,6 +76,7 @@ export const WinterWorkbenchSnow = memo(function WinterWorkbenchSnow() {
 			frame = view.requestAnimationFrame(animate);
 		};
 
+		let focused = doc.hasFocus();
 		const syncLoop = () => {
 			view.cancelAnimationFrame(frame);
 			last = 0;
@@ -83,10 +84,12 @@ export const WinterWorkbenchSnow = memo(function WinterWorkbenchSnow() {
 				elapsed = 0;
 				render?.(elapsed);
 			}
-			if (render && !doc.hidden && !reduce.matches && mode === "auto") {
+			if (render && focused && !doc.hidden && !reduce.matches && mode === "auto") {
 				frame = view.requestAnimationFrame(animate);
 			}
 		};
+		const onFocus = () => { focused = true; syncLoop(); };
+		const onBlur = () => { focused = false; syncLoop(); };
 
 		const setup = () => {
 			const width = view.innerWidth;
@@ -96,7 +99,8 @@ export const WinterWorkbenchSnow = memo(function WinterWorkbenchSnow() {
 				syncLoop();
 				return;
 			}
-			const dpr = Math.min(2, view.devicePixelRatio || 1);
+			// Soft ambient snowflakes look identical at 1x while cutting full-viewport GPU IOSurface memory by 4x.
+			const dpr = 1;
 			canvas.width = Math.round(width * dpr);
 			canvas.height = Math.round(height * dpr);
 			const ctx = canvas.getContext("2d");
@@ -150,6 +154,8 @@ export const WinterWorkbenchSnow = memo(function WinterWorkbenchSnow() {
 		}
 
 		doc.addEventListener("visibilitychange", syncLoop);
+		view.addEventListener("focus", onFocus);
+		view.addEventListener("blur", onBlur);
 		reduce.addEventListener("change", syncLoop);
 		window.addEventListener(THEME_CHANGE_EVENT, setup);
 		view.addEventListener("resize", setup);
@@ -162,6 +168,8 @@ export const WinterWorkbenchSnow = memo(function WinterWorkbenchSnow() {
 			shellResize.disconnect();
 			layoutMutation.disconnect();
 			doc.removeEventListener("visibilitychange", syncLoop);
+			view.removeEventListener("focus", onFocus);
+			view.removeEventListener("blur", onBlur);
 			reduce.removeEventListener("change", syncLoop);
 			window.removeEventListener(THEME_CHANGE_EVENT, setup);
 			view.removeEventListener("resize", setup);

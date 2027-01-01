@@ -6,7 +6,7 @@
  * messages to the shared workspace-scoped `TerminalRegistry`.
  */
 import { mkdirSync, statSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { ClientMessage, ServerMessage, UiState } from "./protocol.js";
 import type { ClientStateStore } from "./client-state.js";
@@ -68,12 +68,50 @@ export class WorkbenchClient {
 			getCwd: () => this.cwd,
 			getActiveCwd: () => this.cwd,
 			getWorkspaceRoot: () => this.workspaceRoot,
+			isAllowedCwd: (dir) => this.isAllowedProjectCwd(dir),
 		});
 		this.codeSearch = new CodeSearch((msg) => this.broadcast(msg));
 	}
 
 	get connectedCount(): number {
 		return this.sockets.size;
+	}
+
+	/** Return active Workspace member projects with the currently focused project first. */
+	getWorkspaceMemberRoots(): Array<{ cwd: string; name: string }> {
+		const seen = new Set<string>();
+		const out: Array<{ cwd: string; name: string }> = [];
+		const add = (dir: string, label?: string) => {
+			const normalized = resolve(dir);
+			if (seen.has(normalized) || !this.isDirectory(normalized)) return;
+			seen.add(normalized);
+			const name = label?.trim() || basename(normalized) || normalized;
+			out.push({ cwd: normalized, name });
+		};
+
+		if (this.workspaceRoot) {
+			const group = this.workspaces.prepareRoots(this.workspaces.read()).workspaces.find((entry) => entry.root === this.workspaceRoot);
+			if (group) {
+				const activeMember = group.paths.find((p) => resolve(p) === this.cwd);
+				if (activeMember) {
+					add(activeMember, group.projectNames?.[activeMember]);
+				}
+				for (const memberPath of group.paths) {
+					add(memberPath, group.projectNames?.[memberPath]);
+				}
+			}
+		}
+		if (out.length === 0) {
+			add(this.cwd);
+		}
+		return out;
+	}
+
+	isAllowedProjectCwd(dir: string): boolean {
+		const target = resolve(dir);
+		if (target === this.cwd) return true;
+		if (this.workspaceRoot && target === resolve(this.workspaceRoot)) return true;
+		return this.getWorkspaceMemberRoots().some((root) => root.cwd === target);
 	}
 
 	private isDirectory(dir: string): boolean {

@@ -156,7 +156,8 @@ export function ripgrepFileNames(cwd: string, query: string, limit: number, time
 				if (!path) continue;
 				const parts = path.split("/");
 				for (let depth = 1; depth < parts.length; depth++) if (parts[depth - 1].toLowerCase().includes(needle)) dirs.add(parts.slice(0, depth).join("/"));
-				if (!(parts.at(-1) ?? "").toLowerCase().includes(needle)) continue;
+				const haystack = needle.includes("/") ? path.toLowerCase() : (parts.at(-1) ?? "").toLowerCase();
+				if (!haystack.includes(needle)) continue;
 				paths.push(path);
 				if (paths.length + dirs.size >= limit) { truncated = true; done({ paths, dirs: [...dirs], truncated }); return; }
 			}

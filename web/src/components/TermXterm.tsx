@@ -65,6 +65,8 @@ export function TermXterm({
 	const tRef = useRef(t);
 	tRef.current = t;
 	const onVisible = useRef<(() => void) | null>(null);
+	const webglRef = useRef<WebglAddon | null>(null);
+	const syncWebglRef = useRef<(() => void) | null>(null);
 	// Only consume the local request once the visible tab has a measured grid.
 	const needsShell = useRef(createShell);
 
@@ -87,26 +89,39 @@ export function TermXterm({
 			// minimum for muted CLI descriptions on both light and dark surfaces.
 			minimumContrastRatio: 9,
 			cursorBlink: true,
-			scrollback: 8000,
+			scrollback: 3000,
 		});
 		const fit = new FitAddon();
 		term.loadAddon(fit);
 		term.open(container);
 
-		// Prefer the WebGL renderer so xterm's customGlyphs draws seamless full-cell
-		// Unicode block elements (█▀▄▒) and box-drawing lines without horizontal gaps.
-		let webgl: WebglAddon | null = null;
-		try {
-			const addon = new WebglAddon();
-			addon.onContextLoss(() => {
-				addon.dispose();
-				if (webgl === addon) webgl = null;
-			});
-			term.loadAddon(addon);
-			webgl = addon;
-		} catch {
-			webgl = null;
-		}
+		// Attach WebglAddon only while this terminal tab is active and the document is visible,
+		// so background tabs and hidden windows release their GPU glyph atlas and framebuffer memory.
+		const syncWebgl = () => {
+			const shouldUseWebgl = activeRef.current && !document.hidden;
+			if (!shouldUseWebgl) {
+				if (webglRef.current) {
+					try { webglRef.current.dispose(); } catch { /* ignore */ }
+					webglRef.current = null;
+				}
+				return;
+			}
+			if (webglRef.current) return;
+			try {
+				const addon = new WebglAddon();
+				addon.onContextLoss(() => {
+					addon.dispose();
+					if (webglRef.current === addon) webglRef.current = null;
+				});
+				term.loadAddon(addon);
+				webglRef.current = addon;
+			} catch {
+				webglRef.current = null;
+			}
+		};
+		syncWebglRef.current = syncWebgl;
+		syncWebgl();
+		document.addEventListener("visibilitychange", syncWebgl);
 
 		const hostEl = container as TermContainerElement;
 		hostEl.__xtermLines = () => {
@@ -219,6 +234,23 @@ export function TermXterm({
 		};
 		container.addEventListener("dragover", onDragOver, true);
 		container.addEventListener("drop", onDrop, true);
+		const offNativeDrop = desktopAPI?.onFileDrop?.(({ paths, x, y }) => {
+			if (!activeRef.current || !paths.length) return;
+			const rect = container.getBoundingClientRect();
+			if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) return;
+			const style = pathStyleRef.current;
+			if (!style) {
+				pushNoticeRef.current("warning", tRef.current("terminalDropNotReady"));
+				return;
+			}
+			const data = formatTerminalPaths(paths, style);
+			if (data === null) {
+				pushNoticeRef.current("warning", tRef.current("terminalDropUnsafe"));
+				return;
+			}
+			send({ type: "terminal_input", terminalId, workspaceId, data });
+			term.focus();
+		});
 
 		// Hold fit/resize until replayed scrollback is written at the PTY's original
 		// grid size, so wide lines from the previous layout never wrap prematurely.
@@ -311,13 +343,16 @@ export function TermXterm({
 			container.removeEventListener("paste", onPaste, true);
 			container.removeEventListener("dragover", onDragOver, true);
 			container.removeEventListener("drop", onDrop, true);
+			offNativeDrop?.();
+			document.removeEventListener("visibilitychange", syncWebgl);
+			syncWebglRef.current = null;
 			window.removeEventListener(THEME_CHANGE_EVENT, onThemeChange);
 			attrObserver.disconnect();
 			ro?.disconnect();
 			unregister();
 			delete hostEl.__xtermLines;
-			webgl?.dispose();
-			webgl = null;
+			webglRef.current?.dispose();
+			webglRef.current = null;
 			// Unmounting happens when switching conversations/views; the PTY is
 			// persistent and is killed only by an explicit close action or agent tool.
 			term.dispose();
@@ -327,6 +362,7 @@ export function TermXterm({
 
 	// Becoming visible: re-fit (size may have changed while hidden) and focus.
 	useEffect(() => {
+		syncWebglRef.current?.();
 		if (active) onVisible.current?.();
 	}, [active, workspaceId, terminalId, send, register]);
 

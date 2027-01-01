@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { FiCode, FiFolder, FiSearch } from "react-icons/fi";
+import { FiFolder } from "react-icons/fi";
 import { APPEARANCE_EVENT, getSceneMode } from "../appearance";
 import { useT } from "../i18n";
 import { THEME_CHANGE_EVENT } from "../theme";
@@ -25,11 +25,11 @@ const WinterEmptyBackdrop = memo(function WinterEmptyBackdrop() {
 		const doc = canvas.ownerDocument;
 		const view = doc.defaultView ?? window;
 		const reduce = view.matchMedia("(prefers-reduced-motion: reduce)");
-		let frame = 0, last = 0, elapsed = 0, visible = true;
+		let frame = 0, last = 0, elapsed = 0, visible = true, focused = doc.hasFocus();
 		let render: ((seconds: number) => void) | undefined;
 
 		const animate = (now: number) => {
-			if (now - last >= 1000 / 24 - 1) {
+			if (now - last >= 1000 / 15 - 1) {
 				if (last) elapsed += Math.min(120, now - last) / 1000;
 				last = now;
 				render?.(elapsed);
@@ -43,15 +43,17 @@ const WinterEmptyBackdrop = memo(function WinterEmptyBackdrop() {
 				elapsed = 0;
 				render?.(elapsed);
 			}
-			if (visible && render && !doc.hidden && !reduce.matches && mode === "auto") {
+			if (visible && focused && render && !doc.hidden && !reduce.matches && mode === "auto") {
 				frame = view.requestAnimationFrame(animate);
 			}
 		};
+		const onFocus = () => { focused = true; sync(); };
+		const onBlur = () => { focused = false; sync(); };
 		const setup = () => {
 			const width = host.clientWidth;
 			const height = host.clientHeight;
 			if (!width || !height) { render = undefined; sync(); return; }
-			const dpr = Math.min(2, view.devicePixelRatio || 1);
+			const dpr = 1;
 			canvas.width = Math.round(width * dpr);
 			canvas.height = Math.round(height * dpr);
 			const ctx = canvas.getContext("2d");
@@ -77,6 +79,8 @@ const WinterEmptyBackdrop = memo(function WinterEmptyBackdrop() {
 		io.observe(canvas);
 		mo.observe(doc.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-appearance"] });
 		doc.addEventListener("visibilitychange", sync);
+		view.addEventListener("focus", onFocus);
+		view.addEventListener("blur", onBlur);
 		reduce.addEventListener("change", sync);
 		window.addEventListener(THEME_CHANGE_EVENT, setup);
 		view.addEventListener("resize", setup);
@@ -87,6 +91,8 @@ const WinterEmptyBackdrop = memo(function WinterEmptyBackdrop() {
 			io.disconnect();
 			mo.disconnect();
 			doc.removeEventListener("visibilitychange", sync);
+			view.removeEventListener("focus", onFocus);
+			view.removeEventListener("blur", onBlur);
 			reduce.removeEventListener("change", sync);
 			window.removeEventListener(THEME_CHANGE_EVENT, setup);
 			view.removeEventListener("resize", setup);
@@ -102,20 +108,15 @@ export function CodeWorkspace({
 	children,
 	filesDocked,
 	onOpenFiles,
-	onSearchFiles,
 }: {
 	file: PreviewFile | null;
 	children: ReactNode;
 	filesDocked: boolean;
 	onOpenFiles: () => void;
-	onSearchFiles: () => void;
+	onSearchFiles?: () => void;
 }) {
 	const t = useT();
 	const root = useRef<HTMLElement>(null);
-
-	const mac = /Mac|iPhone|iPad/.test(navigator.platform);
-	const modKey = mac ? "⌘" : "Ctrl";
-	const altKey = mac ? "⌥" : "Alt";
 
 	return (
 		<section
@@ -141,62 +142,18 @@ export function CodeWorkspace({
 					<div className="code-workspace-empty" role="status">
 						<WinterEmptyBackdrop />
 						<div className="code-empty-card">
-							<div className="code-empty-emblem" aria-hidden="true">
-								<FiCode className="code-empty-icon" />
-							</div>
 							<div className="code-empty-copy">
 								<h2>{t("codeEmptyTitle")}</h2>
 								<p>{t("codeEmptyHint")}</p>
 							</div>
-							<div className="code-empty-actions">
-								<button type="button" className="code-empty-search" onClick={onSearchFiles}>
-									<FiSearch className="code-empty-search-icon" aria-hidden="true" />
-									<span className="code-empty-search-label">{t("codeEmptySearchPlaceholder")}</span>
-									<span className="code-empty-keys" aria-hidden="true">
-										<kbd>{modKey}</kbd>
-										<kbd>P</kbd>
-									</span>
-								</button>
-								{!filesDocked && (
+							{!filesDocked && (
+								<div className="code-empty-actions">
 									<button type="button" className="code-empty-secondary" onClick={onOpenFiles}>
 										<FiFolder aria-hidden="true" />
 										<span>{t("codeEmptyOpenFiles")}</span>
 									</button>
-								)}
-							</div>
-							<dl className="code-empty-shortcuts" aria-label={t("codeEmptyTitle")}>
-								<div className="code-empty-shortcut-row">
-									<dt>{t("codeEmptyShortcutDef")}</dt>
-									<dd>
-										<kbd>F12</kbd>
-										<span className="code-empty-key-sep">/</span>
-										<kbd>{modKey}</kbd>
-										<kbd>{t("codeEmptyClickKey")}</kbd>
-									</dd>
 								</div>
-								<div className="code-empty-shortcut-row">
-									<dt>{t("codeEmptyShortcutRefs")}</dt>
-									<dd>
-										<kbd>{mac ? "⇧" : "Shift"}</kbd>
-										<kbd>F12</kbd>
-									</dd>
-								</div>
-								<div className="code-empty-shortcut-row">
-									<dt>{t("codeEmptyShortcutSidebar")}</dt>
-									<dd>
-										<kbd>{modKey}</kbd>
-										<kbd>B</kbd>
-									</dd>
-								</div>
-								<div className="code-empty-shortcut-row">
-									<dt>{t("codeEmptyShortcutHistory")}</dt>
-									<dd>
-										<kbd>{altKey}</kbd>
-										<kbd>←</kbd>
-										<kbd>→</kbd>
-									</dd>
-								</div>
-							</dl>
+							)}
 						</div>
 					</div>
 				)}

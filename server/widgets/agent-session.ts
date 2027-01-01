@@ -1,20 +1,24 @@
 import { existsSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import {
-	createAgentSession,
-	DefaultResourceLoader,
-	getAgentDir,
+import type {
+	AgentSession,
+	CreateAgentSessionOptions,
+	CreateAgentSessionResult,
 	ModelRuntime,
-	SessionManager,
-	SettingsManager,
-	type AgentSession,
-	type CreateAgentSessionOptions,
-	type CreateAgentSessionResult,
 } from "@earendil-works/pi-coding-agent";
 import { createWidgetTools } from "./agent-tools.js";
 import { buildWidgetAgentPrompt } from "./agent-prompt.js";
 import type { WidgetHub } from "./hub.js";
 import type { WidgetAgentHost } from "./routes.js";
+
+type PiCodingAgentModule = typeof import("@earendil-works/pi-coding-agent");
+let piCodingAgentPromise: Promise<PiCodingAgentModule> | null = null;
+function loadPiCodingAgent(): Promise<PiCodingAgentModule> {
+	if (!piCodingAgentPromise) {
+		piCodingAgentPromise = import("@earendil-works/pi-coding-agent");
+	}
+	return piCodingAgentPromise;
+}
 
 interface AgentEntry {
 	session: AgentSession;
@@ -42,20 +46,20 @@ function agentError(error: unknown): string {
 export class WidgetAgentManager implements WidgetAgentHost {
 	private readonly entries = new Map<string, AgentEntry>();
 	private readonly creating = new Map<string, Promise<AgentEntry>>();
-	private readonly createSession: (options: CreateAgentSessionOptions) => Promise<CreateAgentSessionResult>;
+	private readonly customCreateSession?: (options: CreateAgentSessionOptions) => Promise<CreateAgentSessionResult>;
 	private runtimePromise: Promise<ModelRuntime> | null = null;
 	private ownsRuntime = false;
 	private disposed = false;
 
 	constructor(private readonly hub: WidgetHub, private readonly options: WidgetAgentManagerOptions = {}) {
-		this.createSession = options.createSession ?? createAgentSession;
+		this.customCreateSession = options.createSession;
 		if (options.modelRuntime) this.runtimePromise = Promise.resolve(options.modelRuntime);
 	}
 
 	private runtime(): Promise<ModelRuntime> {
 		if (!this.runtimePromise) {
 			this.ownsRuntime = true;
-			this.runtimePromise = ModelRuntime.create();
+			this.runtimePromise = loadPiCodingAgent().then(({ ModelRuntime }) => ModelRuntime.create());
 		}
 		return this.runtimePromise;
 	}
@@ -86,6 +90,13 @@ export class WidgetAgentManager implements WidgetAgentHost {
 
 	private async create(scopeRoot: string, widgetId: string, entryKey: string): Promise<AgentEntry> {
 		await this.hub.read(scopeRoot, widgetId);
+		const {
+			createAgentSession,
+			DefaultResourceLoader,
+			getAgentDir,
+			SessionManager,
+			SettingsManager,
+		} = await loadPiCodingAgent();
 		const agentDir = getAgentDir();
 		const settingsManager = SettingsManager.create(scopeRoot, agentDir);
 		const resourceLoader = new DefaultResourceLoader({
@@ -107,7 +118,8 @@ export class WidgetAgentManager implements WidgetAgentHost {
 			: SessionManager.create(scopeRoot, sessionDir);
 		const modelRuntime = await this.runtime();
 		const customTools = createWidgetTools(this.hub, { scopeRoot, currentWidgetId: widgetId });
-		const { session, modelFallbackMessage } = await this.createSession({
+		const createSession = this.customCreateSession ?? createAgentSession;
+		const { session, modelFallbackMessage } = await createSession({
 			cwd: scopeRoot,
 			agentDir,
 			modelRuntime,

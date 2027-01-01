@@ -3,7 +3,7 @@
  *  Shift+F12 references bottom panel, Hover tooltip, Cmd+P Symbol search,
  *  Back/Forward history, unsupported-language notice, and old-server HTML 404 graceful degradation. */
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
@@ -130,6 +130,10 @@ try {
 	await page.locator(".ide-topbar .fp-file-name", { hasText: "math.ts" }).waitFor();
 	await page.keyboard.press("Control+Alt+ArrowLeft");
 	await page.locator(".ide-topbar .fp-file-name", { hasText: "app.ts" }).waitFor();
+	await page.keyboard.press("Control+Alt+ArrowRight");
+	await page.locator(".ide-topbar .fp-file-name", { hasText: "math.ts" }).waitFor();
+	await page.keyboard.press("Control+Alt+ArrowLeft");
+	await page.locator(".ide-topbar .fp-file-name", { hasText: "app.ts" }).waitFor();
 	await clickToken(4, "calcTotal", ["Control"]);
 	await page.locator(".ide-topbar .fp-file-name", { hasText: "math.ts" }).waitFor();
 
@@ -253,7 +257,13 @@ try {
 	await page.locator(".fp-readonly-badge").waitFor();
 	assert.equal(await page.locator(".inputbox .attach-chip.current-file").count(), 0, "External read-only declaration must not attach currentFile chip");
 
-	// 8. Cmd+P Symbol search mode (Tab cycles code -> file -> symbol)
+	// 8. Double-Shift opens Search Everywhere modal (and Cmd/Ctrl+P stays an alias)
+	await page.keyboard.press("Shift");
+	await page.keyboard.press("Shift");
+	await page.locator(".cs-modal").waitFor();
+	await page.keyboard.press("Escape");
+	await page.locator(".cs-modal").waitFor({ state: "detached" });
+
 	await page.keyboard.press("Control+p");
 	await page.locator(".cs-modal").waitFor();
 	await page.locator('.cs-modes [role="tab"]', { hasText: "符号" }).click();
@@ -261,6 +271,17 @@ try {
 	await page.locator(".cs-symbol", { hasText: "formatSummary" }).waitFor();
 	await page.locator(".cs-symbol", { hasText: "formatSummary" }).first().click();
 	await page.locator(".ide-topbar .fp-file-name", { hasText: "app.ts" }).waitFor();
+
+	// 8b. Ctrl+S auto-formats via tsgo LSP and saves cleanly to disk
+	await page.locator(".code-workspace .fp-editor").click();
+	await page.keyboard.press("End");
+	await page.keyboard.press("Enter");
+	await page.keyboard.type("const badFmt:number=1+2;");
+	await page.keyboard.press("Control+s");
+	await page.waitForFunction(() => (document.querySelector(".code-workspace .fp-editor")?.textContent ?? "").includes("const badFmt: number = 1 + 2;"));
+	await page.waitForTimeout(350);
+	const savedAppTs = readFileSync(join(cwd, "src/app.ts"), "utf8");
+	assert(savedAppTs.includes("const badFmt: number = 1 + 2;"), `Expected Ctrl+S to auto-format and save src/app.ts, got:\n${savedAppTs}`);
 
 	// 9. CM6 Cmd/Ctrl+F works directly inside the unified editable code editor (no read-only/edit toggle pill)
 	assert.equal(await page.locator(".code-workspace .fp-view-switch").count(), 0, "ReadOnly/Edit toggle removed");

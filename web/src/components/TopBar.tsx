@@ -1,11 +1,12 @@
-import { memo } from "react";
-import { FiArrowLeft, FiArrowRight, FiGitPullRequest, FiGrid, FiPlus, FiSidebar, FiX } from "react-icons/fi";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { FiArrowLeft, FiArrowRight, FiGitPullRequest, FiGrid, FiHelpCircle, FiPlus, FiSidebar, FiX } from "react-icons/fi";
 import { useT } from "../i18n";
 import { FileTreeIcon } from "./FileTreeIcon";
 import type { PreviewFile } from "./FilePreview";
 
 export function editorTabKey(file: PreviewFile): string {
-	return file.external ? `ext:${file.external.token}` : file.path;
+	return file.external ? `ext:${file.cwd}:${file.external.token}` : `${file.cwd}\0${file.path}`;
 }
 
 export interface TopBarProps {
@@ -53,11 +54,60 @@ export const TopBar = memo(function TopBar({
 	onCloseWidgets,
 }: TopBarProps) {
 	const t = useT();
-	const mac = /Mac|iPhone|iPad/.test(navigator.platform);
-	const searchTip = `${t("treeSearchFiles")} (${mac ? "⌘P" : "Ctrl+P"})`;
-	const backTip = `${t("codeNavBack")} (${mac ? "⌃⌘←" : "Ctrl+Alt+←"})`;
-	const forwardTip = `${t("codeNavForward")} (${mac ? "⌃⌘→" : "Ctrl+Alt+→"})`;
+	const searchTip = `${t("treeSearchFiles")} (Shift+Shift)`;
+	const backTip = `${t("codeNavBack")} (Ctrl+Alt+←)`;
+	const forwardTip = `${t("codeNavForward")} (Ctrl+Alt+→)`;
 	const hasActiveFile = !reviewOpen && !widgetsOpen && !!activeTabKey;
+	const multiProjectTabs = new Set(tabs.map((tab) => tab.cwd)).size > 1;
+	const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+	const modKey = mac ? "⌘" : "Ctrl";
+
+	const [helpOpen, setHelpOpen] = useState(false);
+	const [helpPos, setHelpPos] = useState<{ top: number; right: number } | null>(null);
+	const helpBtnRef = useRef<HTMLButtonElement>(null);
+	const helpPopoverRef = useRef<HTMLDivElement>(null);
+
+	const updateHelpPos = useCallback(() => {
+		const rect = helpBtnRef.current?.getBoundingClientRect();
+		if (!rect) return;
+		setHelpPos({
+			top: Math.round(rect.bottom + 6),
+			right: Math.max(8, Math.round(window.innerWidth - rect.right)),
+		});
+	}, []);
+
+	const toggleHelp = useCallback(() => {
+		setHelpOpen((prev) => {
+			const next = !prev;
+			if (next) updateHelpPos();
+			return next;
+		});
+	}, [updateHelpPos]);
+
+	useEffect(() => {
+		if (!helpOpen) return;
+		updateHelpPos();
+		const onPointerDown = (event: PointerEvent) => {
+			const target = event.target as Node | null;
+			if (helpBtnRef.current?.contains(target) || helpPopoverRef.current?.contains(target)) return;
+			setHelpOpen(false);
+		};
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key === "Escape") {
+				event.preventDefault();
+				setHelpOpen(false);
+				helpBtnRef.current?.focus({ preventScroll: true });
+			}
+		};
+		window.addEventListener("pointerdown", onPointerDown, true);
+		window.addEventListener("keydown", onKeyDown);
+		window.addEventListener("resize", updateHelpPos);
+		return () => {
+			window.removeEventListener("pointerdown", onPointerDown, true);
+			window.removeEventListener("keydown", onKeyDown);
+			window.removeEventListener("resize", updateHelpPos);
+		};
+	}, [helpOpen, updateHelpPos]);
 
 	return (
 		<header className="topbar ide-topbar ide-editor-header">
@@ -109,7 +159,7 @@ export const TopBar = memo(function TopBar({
 							role="tab"
 							aria-selected={isActive}
 							className={`winc-tab${isActive ? " is-active" : ""}${isDirty ? " is-dirty" : ""}`}
-							title={tab.external ? tab.external.displayPath : tab.path}
+							title={tab.external ? tab.external.displayPath : multiProjectTabs ? `${tab.cwd.split(/[\\/]/).filter(Boolean).at(-1) ?? tab.cwd} · ${tab.path}` : tab.path}
 							onMouseDown={(event) => {
 								if (event.button === 1) {
 									event.preventDefault();
@@ -184,6 +234,88 @@ export const TopBar = memo(function TopBar({
 			</div>
 
 			{hasActiveFile && <div ref={onFileHeaderHost} className="topbar-file-slot winc-editor-actions" />}
+			<button
+				ref={helpBtnRef}
+				type="button"
+				className={`icon-btn winc-help-btn${helpOpen ? " active" : ""}`}
+				aria-label={t("shortcutsHelp")}
+				title={t("shortcutsHelp")}
+				aria-expanded={helpOpen}
+				aria-haspopup="dialog"
+				onClick={toggleHelp}
+			>
+				<FiHelpCircle aria-hidden="true" />
+			</button>
+			{helpOpen && helpPos && createPortal(
+				<div
+					ref={helpPopoverRef}
+					className="winc-help-popover"
+					role="dialog"
+					aria-label={t("shortcutsHelp")}
+					style={{ top: helpPos.top, right: helpPos.right }}
+				>
+					<div className="winc-help-head">
+						<FiHelpCircle aria-hidden="true" />
+						<span>{t("shortcutsHelp")}</span>
+					</div>
+					<dl className="winc-help-shortcuts">
+						<div className="code-empty-shortcut-row">
+							<dt>{t("codeEmptyShortcutSearch")}</dt>
+							<dd>
+								<kbd>Shift</kbd>
+								<kbd>Shift</kbd>
+							</dd>
+						</div>
+						<div className="code-empty-shortcut-row">
+							<dt>{t("codeEmptyShortcutDef")}</dt>
+							<dd>
+								<kbd>F12</kbd>
+								<span className="code-empty-key-sep">/</span>
+								<kbd>{modKey}</kbd>
+								<kbd>{t("codeEmptyClickKey")}</kbd>
+							</dd>
+						</div>
+						<div className="code-empty-shortcut-row">
+							<dt>{t("codeEmptyShortcutRefs")}</dt>
+							<dd>
+								<kbd>{mac ? "⇧" : "Shift"}</kbd>
+								<kbd>F12</kbd>
+							</dd>
+						</div>
+						<div className="code-empty-shortcut-row">
+							<dt>{t("codeEmptyShortcutHistory")}</dt>
+							<dd>
+								<kbd>Ctrl</kbd>
+								<kbd>Alt</kbd>
+								<kbd>←</kbd>
+								<kbd>→</kbd>
+							</dd>
+						</div>
+						<div className="code-empty-shortcut-row">
+							<dt>{t("codeEmptyShortcutSaveFormat")}</dt>
+							<dd>
+								<kbd>Ctrl</kbd>
+								<kbd>S</kbd>
+							</dd>
+						</div>
+						<div className="code-empty-shortcut-row">
+							<dt>{t("codeEmptyShortcutZoom")}</dt>
+							<dd>
+								<kbd>Ctrl</kbd>
+								<kbd>{t("codeEmptyWheelKey")}</kbd>
+							</dd>
+						</div>
+						<div className="code-empty-shortcut-row">
+							<dt>{t("codeEmptyShortcutSidebar")}</dt>
+							<dd>
+								<kbd>{modKey}</kbd>
+								<kbd>B</kbd>
+							</dd>
+						</div>
+					</dl>
+				</div>,
+				document.body,
+			)}
 		</header>
 	);
 });

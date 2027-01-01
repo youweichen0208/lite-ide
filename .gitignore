@@ -5,6 +5,8 @@ node_modules
 dist/
 web/dist/
 release/
+target/
+src-tauri/target/
 coverage/
 .nyc_output/
 test-results/

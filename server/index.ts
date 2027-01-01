@@ -41,6 +41,7 @@ import { scmFileBlame, scmFileCommitDiff, scmFileHistory } from "./scm.js";
 import { startControlServer } from "./control-socket.js";
 import { LanguageManager } from "./language/manager.js";
 import { installLanguageRoutes } from "./language/routes.js";
+import { installWorkspaceSearchRoutes } from "./workspace-search.js";
 import { installPythonRoutes, PythonRunManager } from "./python-runner.js";
 import { TerminalRegistry } from "./terminal-registry.js";
 import { WorkbenchClient, type SendFn } from "./workbench-client.js";
@@ -246,6 +247,13 @@ installLanguageRoutes(app, {
 	isQuiesced: () => quiesced,
 });
 
+installWorkspaceSearchRoutes(app, {
+	originAllowed,
+	getClient: (clientId) => workspaceClient(clientId),
+	isQuiesced: () => quiesced,
+	languageMgr,
+});
+
 installPythonRoutes(app, {
 	runner: pythonRunner,
 	originAllowed,
@@ -417,9 +425,10 @@ app.get("/api/file", async (req, res) => {
 		const cid = typeof req.query.clientId === "string" ? req.query.clientId : "";
 		const cs = cid ? workspaceClient(cid) : undefined;
 		if (!cs) { res.status(403).end("unknown client"); return; }
-		if (req.query.cwd && (cs.switchingWorkspace || req.query.cwd !== cs.cwd)) { res.status(409).end("workspace changed"); return; }
-		const wp = workspacePath(cs.cwd, raw);
-		if (!wp || !isRealPathInWorkspace(cs.cwd, wp.abs)) {
+		const targetCwd = typeof req.query.cwd === "string" && req.query.cwd ? resolve(req.query.cwd) : cs.cwd;
+		if (cs.switchingWorkspace || !cs.isAllowedProjectCwd(targetCwd)) { res.status(409).end("workspace changed"); return; }
+		const wp = workspacePath(targetCwd, raw);
+		if (!wp || !isRealPathInWorkspace(targetCwd, wp.abs)) {
 			res.status(400).end("path outside workspace");
 			return;
 		}

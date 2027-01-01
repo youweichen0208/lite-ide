@@ -1,5 +1,5 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { bracketMatching, indentUnit } from "@codemirror/language";
+import { bracketMatching, indentRange, indentUnit, syntaxTree } from "@codemirror/language";
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
 import { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField, type Extension } from "@codemirror/state";
 import {
@@ -32,6 +32,8 @@ export function lineNumberStyle(count: number): CSSProperties {
 
 export interface CodeFileEditorHandle {
 	revealLine(line: number, column?: number, highlight?: boolean | "wiki"): void;
+	getCursor(): { line: number; col: number };
+	formatSyntaxIndent(fileName: string): string | null;
 	getScrollTop(): number;
 	setScrollTop(top: number): void;
 	focus(): void;
@@ -416,6 +418,7 @@ function buildCodeEditorTheme(dark: boolean): Extension {
 }
 
 export interface CodeFileEditorProps {
+	cacheKey?: string;
 	value: string;
 	name: string;
 	readOnly: boolean;
@@ -564,8 +567,46 @@ function DiffHunkPopover({
 	);
 }
 
+const CM_COMPARTMENTS = {
+	language: new Compartment(),
+	readOnly: new Compartment(),
+	wrap: new Compartment(),
+	theme: new Compartment(),
+	attrs: new Compartment(),
+	blame: new Compartment(),
+	pyRun: new Compartment(),
+	extra: new Compartment(),
+	listener: new Compartment(),
+};
+
+const MAX_EDITOR_STATE_CACHE = 24;
+const MAX_CACHED_DOC_CHARS = 512 * 1024;
+const editorStateCache = new Map<string, { state: EditorState; scrollTop: number }>();
+
+function getCachedEditorState(key: string) {
+	const entry = editorStateCache.get(key);
+	if (!entry) return undefined;
+	editorStateCache.delete(key);
+	editorStateCache.set(key, entry);
+	return entry;
+}
+
+function setCachedEditorState(key: string, state: EditorState, scrollTop: number) {
+	if (state.doc.length > MAX_CACHED_DOC_CHARS) {
+		editorStateCache.delete(key);
+		return;
+	}
+	editorStateCache.delete(key);
+	editorStateCache.set(key, { state, scrollTop });
+	while (editorStateCache.size > MAX_EDITOR_STATE_CACHE) {
+		const oldest = editorStateCache.keys().next().value;
+		if (oldest === undefined) break;
+		editorStateCache.delete(oldest);
+	}
+}
+
 export const CodeFileEditor = memo(forwardRef<CodeFileEditorHandle, CodeFileEditorProps>(function CodeFileEditor(
-	{ value, name, readOnly, wrap, zoom = 100, markers, hunks, blame, onSelectBlameCommit, pythonRunnable = false, onRunFile, onChange, onSelectLines, onCursorChange, extensions },
+	{ cacheKey, value, name, readOnly, wrap, zoom = 100, markers, hunks, blame, onSelectBlameCommit, pythonRunnable = false, onRunFile, onChange, onSelectLines, onCursorChange, extensions },
 	ref,
 ) {
 	const { t, locale: lang } = useI18n();
@@ -606,16 +647,7 @@ export const CodeFileEditor = memo(forwardRef<CodeFileEditorHandle, CodeFileEdit
 	const onRunFileRef = useRef(onRunFile);
 	onRunFileRef.current = onRunFile;
 
-	const compartments = useRef({
-		language: new Compartment(),
-		readOnly: new Compartment(),
-		wrap: new Compartment(),
-		theme: new Compartment(),
-		attrs: new Compartment(),
-		blame: new Compartment(),
-		pyRun: new Compartment(),
-		extra: new Compartment(),
-	}).current;
+	const compartments = CM_COMPARTMENTS;
 
 	const handle: CodeFileEditorHandle = useRef<CodeFileEditorHandle>({
 		revealLine(line: number, column = 1, highlight: boolean | "wiki" = false) {
@@ -638,6 +670,35 @@ export const CodeFileEditor = memo(forwardRef<CodeFileEditorHandle, CodeFileEdit
 			}
 			view.dispatch({ selection: { anchor }, effects });
 			if (highlight !== "wiki") view.focus();
+		},
+		getCursor() {
+			const view = viewRef.current;
+			if (!view) return { line: 1, col: 1 };
+			const head = view.state.selection.main.head;
+			const info = view.state.doc.lineAt(head);
+			return { line: info.number, col: head - info.from + 1 };
+		},
+		formatSyntaxIndent(fileName: string) {
+			const view = viewRef.current;
+			if (!view || readOnly) return null;
+			const lower = fileName.toLowerCase();
+			const dot = lower.lastIndexOf(".");
+			const ext = dot >= 0 ? lower.slice(dot) : "";
+			if (![".css", ".scss", ".less", ".html", ".htm", ".java"].includes(ext)) return null;
+			const docLen = view.state.doc.length;
+			if (docLen === 0 || docLen > 256 * 1024) return null;
+			let hasError = false;
+			syntaxTree(view.state).cursor().iterate((node) => {
+				if (node.type.isError) {
+					hasError = true;
+					return false;
+				}
+				return undefined;
+			});
+			if (hasError) return null;
+			const changes = indentRange(view.state, 0, docLen);
+			if (changes.empty) return null;
+			return changes.apply(view.state.doc).toString();
 		},
 		getScrollTop() {
 			return viewRef.current?.scrollDOM.scrollTop ?? 0;
@@ -686,62 +747,88 @@ export const CodeFileEditor = memo(forwardRef<CodeFileEditorHandle, CodeFileEdit
 			});
 		};
 
-		const state = EditorState.create({
-			doc: value,
-			extensions: [
-				blamePayloadField,
-				compartments.blame.of(blame && blame.length > 0 ? blameGutter : []),
-				diffMarkersField,
-				diffGutter,
-				lineNumbers(),
-				compartments.pyRun.of(buildPyRunGutter(pythonRunnable, t("pyRunFileTip"))),
-				flashLineField,
-				lineDataAttribute,
-				highlightActiveLine(),
-				highlightActiveLineGutter(),
-				drawSelection(),
-				bracketMatching(),
-				highlightSelectionMatches(),
-				history(),
-				indentUnit.of("\t"),
-				EditorState.tabSize.of(4),
-				search({ top: true }),
-				keymap.of([
-					...searchKeymap,
-					...defaultKeymap,
-					...historyKeymap,
-					indentWithTab,
-				]),
-				codeFileHighlightStyle,
-				compartments.theme.of(buildCodeEditorTheme(isDarkSurface(host))),
-				compartments.language.of(codeLanguageExtension(name)),
-				compartments.readOnly.of(readOnlyExt(readOnly)),
-				compartments.wrap.of(wrap ? EditorView.lineWrapping : []),
-				compartments.attrs.of(attrsExt(readOnly, t("editFile"))),
-				compartments.extra.of(extensions ?? []),
-				EditorView.updateListener.of((update) => {
-					if (update.docChanged) {
-						onChangeRef.current(update.state.doc.toString());
-					}
-					if (update.selectionSet) {
-						const main = update.state.selection.main;
-						const headLine = update.state.doc.lineAt(main.head);
-						onCursorChangeRef.current?.({
-							line: headLine.number,
-							col: main.head - headLine.from + 1,
-						});
-						if (!main.empty) {
-							const start = update.state.doc.lineAt(main.from).number;
-							const end = update.state.doc.lineAt(Math.max(main.from, main.to - 1)).number;
-							onSelectLinesRef.current?.(start, end);
-						}
-					}
-				}),
-			],
+		const buildUpdateListener = (): Extension => EditorView.updateListener.of((update) => {
+			if (update.docChanged) {
+				onChangeRef.current(update.state.doc.toString());
+			}
+			if (update.selectionSet) {
+				const main = update.state.selection.main;
+				const headLine = update.state.doc.lineAt(main.head);
+				onCursorChangeRef.current?.({
+					line: headLine.number,
+					col: main.head - headLine.from + 1,
+				});
+				if (!main.empty) {
+					const start = update.state.doc.lineAt(main.from).number;
+					const end = update.state.doc.lineAt(Math.max(main.from, main.to - 1)).number;
+					onSelectLinesRef.current?.(start, end);
+				}
+			}
 		});
+
+		const cached = cacheKey ? getCachedEditorState(cacheKey) : undefined;
+		const reuseCached = !!cached && cached.state.doc.toString() === value;
+		const state = reuseCached
+			? cached.state
+			: EditorState.create({
+				doc: value,
+				extensions: [
+					blamePayloadField,
+					compartments.blame.of(blame && blame.length > 0 ? blameGutter : []),
+					diffMarkersField,
+					diffGutter,
+					lineNumbers(),
+					compartments.pyRun.of(buildPyRunGutter(pythonRunnable, t("pyRunFileTip"))),
+					flashLineField,
+					lineDataAttribute,
+					highlightActiveLine(),
+					highlightActiveLineGutter(),
+					drawSelection(),
+					bracketMatching(),
+					highlightSelectionMatches(),
+					history(),
+					indentUnit.of("\t"),
+					EditorState.tabSize.of(4),
+					search({ top: true }),
+					keymap.of([
+						...searchKeymap,
+						...defaultKeymap,
+						...historyKeymap,
+						indentWithTab,
+					]),
+					codeFileHighlightStyle,
+					compartments.theme.of(buildCodeEditorTheme(isDarkSurface(host))),
+					compartments.language.of(codeLanguageExtension(name)),
+					compartments.readOnly.of(readOnlyExt(readOnly)),
+					compartments.wrap.of(wrap ? EditorView.lineWrapping : []),
+					compartments.attrs.of(attrsExt(readOnly, t("editFile"))),
+					compartments.extra.of(extensions ?? []),
+					compartments.listener.of(buildUpdateListener()),
+				],
+			});
 
 		const view = new EditorView({ state, parent: host });
 		viewRef.current = view;
+		if (reuseCached) {
+			view.dispatch({
+				effects: [
+					compartments.listener.reconfigure(buildUpdateListener()),
+					compartments.theme.reconfigure(buildCodeEditorTheme(isDarkSurface(host))),
+					compartments.language.reconfigure(codeLanguageExtension(name)),
+					compartments.readOnly.reconfigure(readOnlyExt(readOnly)),
+					compartments.wrap.reconfigure(wrap ? EditorView.lineWrapping : []),
+					compartments.attrs.reconfigure(attrsExt(readOnly, t("editFile"))),
+					compartments.pyRun.reconfigure(buildPyRunGutter(pythonRunnable, t("pyRunFileTip"))),
+					compartments.blame.reconfigure(blame && blame.length > 0 ? blameGutter : []),
+					compartments.extra.reconfigure(extensions ?? []),
+					setFlashLine.of(null),
+				],
+			});
+			view.scrollDOM.scrollTop = cached.scrollTop;
+			requestAnimationFrame(() => {
+				if (viewRef.current === view) view.scrollDOM.scrollTop = cached.scrollTop;
+			});
+		}
 		if (markers && markers.size > 0) {
 			view.dispatch({ effects: setDiffMarkers.of({ markers, lang, onInspectLine: onInspectDiffLine }) });
 		}
@@ -780,22 +867,48 @@ export const CodeFileEditor = memo(forwardRef<CodeFileEditorHandle, CodeFileEdit
 			mq.removeEventListener("change", syncTheme);
 			observer.disconnect();
 			editorHandles.delete(host);
+			if (cacheKey) {
+				setCachedEditorState(cacheKey, view.state, view.scrollDOM.scrollTop);
+			}
 			view.destroy();
 			viewRef.current = null;
 		};
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- compartments handle reactive updates below
 	}, []);
 
-	// Sync external value changes (file reload, discard, reset) without resetting user typing.
+	// Sync external value changes (file reload, discard, reset, auto-format) without losing cursor or scroll.
 	useEffect(() => {
 		const view = viewRef.current;
 		if (!view) return;
 		const current = view.state.doc.toString();
-		if (value !== current) {
-			view.dispatch({
-				changes: { from: 0, to: current.length, insert: value },
-			});
+		if (value === current) return;
+		const head = view.state.selection.main.head;
+		const headLine = view.state.doc.lineAt(head);
+		const lineNo = headLine.number;
+		const colOffset = head - headLine.from;
+		const scrollTop = view.scrollDOM.scrollTop;
+
+		let start = 0;
+		const minLen = Math.min(current.length, value.length);
+		while (start < minLen && current.charCodeAt(start) === value.charCodeAt(start)) start++;
+		let end = 0;
+		while (
+			end < minLen - start &&
+			current.charCodeAt(current.length - 1 - end) === value.charCodeAt(value.length - 1 - end)
+		) {
+			end++;
 		}
+		const tr = view.state.update({
+			changes: { from: start, to: current.length - end, insert: value.slice(start, value.length - end) },
+		});
+		const nextDoc = tr.state.doc;
+		const targetLine = nextDoc.line(Math.min(lineNo, nextDoc.lines));
+		const anchor = Math.min(targetLine.to, targetLine.from + colOffset);
+		view.dispatch({
+			changes: { from: start, to: current.length - end, insert: value.slice(start, value.length - end) },
+			selection: { anchor },
+		});
+		view.scrollDOM.scrollTop = scrollTop;
 	}, [value]);
 
 	useEffect(() => {
