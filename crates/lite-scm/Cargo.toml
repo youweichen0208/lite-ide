@@ -1,0 +1,12 @@
+[package]
+name = "lite-scm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+gix = { version = "0.73", default-features = false, features = ["status", "dirwalk", "revision"] }
+lite-core = { path = "../lite-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"

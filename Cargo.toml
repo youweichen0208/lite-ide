@@ -1,0 +1,41 @@
+[workspace]
+resolver = "2"
+members = [
+	"src-tauri",
+	"crates/lite-core",
+	"crates/lite-fs",
+	"crates/lite-search",
+	"crates/lite-pty",
+	"crates/lite-scm",
+	"crates/lite-lsp",
+	"crates/lite-server",
+]
+
+[workspace.package]
+version = "0.3.1"
+edition = "2021"
+license = "MIT"
+
+# Winc-inspired selective dev optimization for hot search/hash/VT crates
+[profile.dev.package.ignore]
+opt-level = 2
+
+[profile.dev.package.grep-searcher]
+opt-level = 2
+
+[profile.dev.package.grep-regex]
+opt-level = 2
+
+[profile.dev.package.regex-automata]
+opt-level = 2
+
+[profile.dev.package.sha2]
+opt-level = 2
+
+[profile.dev.package.vt100]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

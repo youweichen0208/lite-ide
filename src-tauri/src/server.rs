@@ -19,31 +19,51 @@ pub struct ServerHandle {
 	pub token: String,
 	pub client_id: String,
 	child: Mutex<Option<Child>>,
+	_stdin_guard: Mutex<Option<std::process::ChildStdin>>,
 }
 
 impl ServerHandle {
 	pub fn start(resource_dir: Option<PathBuf>) -> Result<Self, String> {
 		let pkg_root = resolve_pkg_root(resource_dir)?;
-		let server_entry = pkg_root.join("dist").join("server").join("index.js");
-		if !server_entry.is_file() {
-			return Err(format!(
-				"Cannot find server entry at {}. Run `npm run build` first.",
-				server_entry.display()
-			));
-		}
-
-		let node_bin = resolve_node_binary(&pkg_root)?;
 		let data_dir = resolve_data_dir()?;
 		ensure_dir(&data_dir)?;
 		let client_id = load_or_create_client_id(&data_dir)?;
 		let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
 		let port = find_free_port()?;
 
-		let mut cmd = Command::new(&node_bin);
-		cmd.arg(&server_entry)
-			.current_dir(&pkg_root)
-			.stdin(Stdio::null())
-			.stdout(Stdio::piped())
+		// Backend selector: `LITE_IDE_BACKEND=rust` (or auto-detect when `lite-ide-server` exists
+		// beside the executable or in `target/release`), with explicit `LITE_IDE_BACKEND=node` fallback.
+		let backend_pref = env::var("LITE_IDE_BACKEND").unwrap_or_else(|_| "auto".to_string());
+		let rust_bin = if backend_pref.eq_ignore_ascii_case("node") {
+			None
+		} else {
+			resolve_rust_server_binary(&pkg_root)
+		};
+
+		let mut cmd = if let Some(ref bin) = rust_bin {
+			let mut c = Command::new(bin);
+			c.current_dir(&pkg_root)
+				.stdin(Stdio::piped())
+				.env("HOST", "127.0.0.1")
+				.env("LITE_IDE_CWD", &pkg_root)
+				.env("LITE_IDE_WEB_DIST", pkg_root.join("web").join("dist"))
+				.env("LITE_IDE_EXIT_ON_STDIN_EOF", "1");
+			c
+		} else {
+			let server_entry = pkg_root.join("dist").join("server").join("index.js");
+			if !server_entry.is_file() {
+				return Err(format!(
+					"Cannot find server entry at {}. Run `npm run build` first.",
+					server_entry.display()
+				));
+			}
+			let node_bin = resolve_node_binary(&pkg_root)?;
+			let mut c = Command::new(&node_bin);
+			c.arg(&server_entry).current_dir(&pkg_root).stdin(Stdio::null());
+			c
+		};
+
+		cmd.stdout(Stdio::piped())
 			.stderr(Stdio::piped())
 			.env("PORT", port.to_string())
 			.env("LITE_IDE_HOST", "127.0.0.1")
@@ -68,9 +88,6 @@ impl ServerHandle {
 		{
 			let existing = env::var("PATH").unwrap_or_default();
 			let mut parts: Vec<String> = Vec::new();
-			if let Some(node_parent) = Path::new(&node_bin).parent() {
-				parts.push(node_parent.display().to_string());
-			}
 			for extra in [
 				"/opt/homebrew/opt/node@22/bin",
 				"/opt/homebrew/bin",
@@ -97,7 +114,8 @@ impl ServerHandle {
 
 		let mut child = cmd
 			.spawn()
-			.map_err(|e| format!("Failed to spawn Node server ({}): {e}", node_bin.display()))?;
+			.map_err(|e| format!("Failed to spawn Lite IDE backend: {e}"))?;
+		let stdin_guard = child.stdin.take();
 
 		let stdout = child
 			.stdout
@@ -147,6 +165,7 @@ impl ServerHandle {
 				token,
 				client_id,
 				child: Mutex::new(Some(child)),
+				_stdin_guard: Mutex::new(stdin_guard),
 			}),
 			Ok(Err(msg)) => {
 				terminate_child(&mut child);
@@ -164,6 +183,9 @@ impl ServerHandle {
 	}
 
 	pub fn stop(&self) {
+		if let Ok(mut guard) = self._stdin_guard.lock() {
+			guard.take();
+		}
 		if let Ok(mut guard) = self.child.lock() {
 			if let Some(mut child) = guard.take() {
 				terminate_child(&mut child);
@@ -312,4 +334,35 @@ fn resolve_node_binary(pkg_root: &Path) -> Result<PathBuf, String> {
 		}
 	}
 	Ok(PathBuf::from("node"))
+}
+
+fn resolve_rust_server_binary(pkg_root: &Path) -> Option<PathBuf> {
+	let bin_name = if cfg!(windows) {
+		"lite-ide-server.exe"
+	} else {
+		"lite-ide-server"
+	};
+	if let Ok(explicit) = env::var("LITE_IDE_RUST_SERVER_BIN") {
+		let p = PathBuf::from(explicit);
+		if p.is_file() {
+			return Some(p);
+		}
+	}
+	if let Ok(exe) = env::current_exe() {
+		if let Some(dir) = exe.parent() {
+			let sibling = dir.join(bin_name);
+			if sibling.is_file() {
+				return Some(sibling);
+			}
+		}
+	}
+	for rel in [
+		pkg_root.join("target").join("release").join(bin_name),
+		pkg_root.join("target").join("debug").join(bin_name),
+	] {
+		if rel.is_file() {
+			return Some(rel);
+		}
+	}
+	None
 }

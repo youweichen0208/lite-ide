@@ -1,0 +1,11 @@
+[package]
+name = "lite-pty"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+portable-pty = "0.9"
+thiserror = "2"
+tokio = { version = "1", features = ["sync"] }
+vt100 = "0.15"
