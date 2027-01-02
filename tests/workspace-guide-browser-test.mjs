@@ -35,7 +35,7 @@ try {
 	assert.equal((await wait(message => message.requestId === "add-b")).ok, true);
 	const catalog = await wait(message => message.type === "project_workspaces" && message.catalog.revision === 3);
 	const root = catalog.catalog.workspaces[0].root;
-	assert.match(readFileSync(join(root, "AGENTS.md"), "utf8"), /^# Workspace 工程指南/m);
+	assert.match(readFileSync(join(root, "AGENTS.md"), "utf8"), /^# Workspace 工程约定/m);
 
 	const { chromium } = await import("playwright-core");
 	const { CHROME_PATH } = await import("./lib/chrome.mjs");
@@ -49,7 +49,7 @@ try {
 	await guide.waitFor();
 	await guide.click();
 	await page.locator(".ide-topbar .fp-file-name", { hasText: "AGENTS.md" }).waitFor();
-	await page.waitForFunction(() => document.querySelector(".code-workspace")?.textContent?.includes("Workspace 工程指南"));
+	await page.waitForFunction(() => document.querySelector(".code-workspace")?.textContent?.includes("Workspace 工程约定"));
 	await page.screenshot({ path: join(tmpdir(), "workspace-guide-browser.png") });
 	console.log("PASS workspace guide: root node opens the real Workspace AGENTS.md");
 } finally {

@@ -81,7 +81,7 @@ try {
 	assert.deepEqual(synced.catalog.workspaces[0].paths, []);
 	const createdRoot = synced.catalog.workspaces[0].root;
 	assert(createdRoot);
-	assert.match(readFileSync(join(createdRoot, "AGENTS.md"), "utf8"), /^# Workspace 工程指南/m);
+	assert.match(readFileSync(join(createdRoot, "AGENTS.md"), "utf8"), /^# Workspace 工程约定/m);
 	a.send({ type: "project_workspace_action", requestId: "add-first", revision: 1, action: { kind: "add", id, path: projects[0] } });
 	assert.equal((await a.wait((m) => m.requestId === "add-first")).ok, true);
 	b.send({ type: "project_workspace_action", requestId: "stale", revision: 0, action: { kind: "delete", id } });
