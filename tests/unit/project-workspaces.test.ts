@@ -48,15 +48,10 @@ describe("persistent project workspaces", () => {
 		expect(result.catalog.workspaces).toEqual([{ id: result.workspaceId, name: "Team", paths: [], root: expect.any(String) }]);
 		expect(new ProjectWorkspaceStore(file).read()).toEqual(result.catalog);
 		const agents = readFileSync(join(result.catalog.workspaces[0].root!, "AGENTS.md"), "utf8");
-		expect(agents).toContain("# Workspace 工程指南");
-		expect(agents).toContain("## 工程协作规范（Plan → TDD → Walkthrough）");
-		expect(agents).toContain(".artifact/INDEX.md");
-		expect(agents).toContain("implementation_plan.md");
-		expect(agents).toContain("walkthrough.md");
-		expect(agents).toContain("宿主只读 Plan Mode");
-		expect(agents).toContain("local://PLAN.md");
-		expect(agents).not.toContain("<项目名称>");
-		expect(agents.toLowerCase()).not.toContain("antigravity");
+		expect(agents).toBe(WORKSPACE_AGENTS_TEMPLATE);
+		expect(agents).toMatch(/^# Workspace 工程约定\n/);
+		expect(agents).toContain("`.artifact/INDEX.md`");
+		expect(agents).toContain('`node "$LITE_IDE_BIN" widget --help`');
 	});
 
 	it("preserves a customized AGENTS.md and restores the default after deletion", () => {
@@ -68,7 +63,7 @@ describe("persistent project workspaces", () => {
 		expect(readFileSync(agentsPath, "utf8")).toBe("# Custom Workspace\n");
 		rmSync(agentsPath);
 		store.prepareRoots(store.read());
-		expect(readFileSync(agentsPath, "utf8")).toContain("# Workspace 工程指南");
+		expect(readFileSync(agentsPath, "utf8")).toBe(WORKSPACE_AGENTS_TEMPLATE);
 	});
 
 	it("upgrades unmodified legacy default AGENTS.md (LF and CRLF) while preserving user edits", () => {
@@ -128,6 +123,22 @@ describe("persistent project workspaces", () => {
 		expect(readFileSync(agentsPath, "utf8")).toBe(customized);
 	});
 
+	it("upgrades the unmodified 80274b3 default but leaves a slightly edited copy alone", () => {
+		const previous = readFileSync(new URL("../fixtures/workspace-agents-80274b3.md", import.meta.url), "utf8").replace(/\r\n/g, "\n");
+		const { store } = fixture();
+		const agentsPath = join(store.apply(0, { kind: "create", name: "Team" }).catalog.workspaces[0].root!, "AGENTS.md");
+		for (const shipped of [previous, previous.replace(/\n/g, "\r\n")]) {
+			writeFileSync(agentsPath, shipped, "utf8");
+			store.prepareRoots(store.read());
+			expect(readFileSync(agentsPath, "utf8")).toBe(WORKSPACE_AGENTS_TEMPLATE);
+		}
+		const edited = previous.replace("最多 2 轮", "最多 3 轮");
+		expect(edited).not.toBe(previous);
+		writeFileSync(agentsPath, edited, "utf8");
+		store.prepareRoots(store.read());
+		expect(readFileSync(agentsPath, "utf8")).toBe(edited);
+	});
+
 	it("does not resurrect deleted members when recreating a same-named workspace", () => {
 		const { root, store } = fixture();
 		const first = store.apply(0, { kind: "create", name: "Team" });
@@ -174,7 +185,7 @@ describe("persistent project workspaces", () => {
 		const workRoot = reopened.read().workspaces[0].root!;
 		reopened.apply(reopened.read().revision, { kind: "delete", id: a });
 		expect(reopened.read().workspaces).toEqual([{ id: b, name: "Personal", paths: [paths[0]], root: expect.any(String) }]);
-		expect(readFileSync(join(workRoot, "AGENTS.md"), "utf8")).toContain("# Workspace 工程指南");
+		expect(readFileSync(join(workRoot, "AGENTS.md"), "utf8")).toBe(WORKSPACE_AGENTS_TEMPLATE);
 		for (const path of paths) expect(readFileSync(join(path, "history.jsonl"), "utf8")).toBe("original");
 	});
 	it("never imports recent projects without explicit workspace membership", () => {
